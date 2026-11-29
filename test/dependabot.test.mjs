@@ -1,4 +1,5 @@
 // Dependabot version updates (frostyard core ADR-0089, ADR-0075, baseline row B13).
+// The guard needs package-ecosystem as the first key of each entry.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
@@ -21,8 +22,10 @@ function dependabotGaps(text) {
   const gaps = [];
   const entries = [];
   let entry;
+  let items = 0;
   for (const raw of text.split(/\r?\n/)) {
     if (/^\s*(?:#|$)/.test(raw)) continue;
+    if (/^  - /.test(raw)) items++;
     const line = raw.replace(/\s+#.*$/, "").trimEnd();
     if (/^  - package-ecosystem:/.test(line)) {
       entry = { ecosystem: unquote(line.slice("  - package-ecosystem:".length).trim()), lines: [] };
@@ -38,6 +41,9 @@ function dependabotGaps(text) {
     }
   }
 
+  if (items !== entries.length) {
+    gaps.push(`Dependabot: every updates entry must start with package-ecosystem (found ${items} items, ${entries.length} entries)`);
+  }
   if (entries.length === 0) gaps.push("Dependabot: no package-ecosystem entries");
   const seen = new Set();
   const duplicates = new Set();
@@ -88,6 +94,18 @@ test("Dependabot config follows the monthly version-update rules", () => {
 
 test("one monthly entry per ecosystem with one catch-all group passes", () => {
   assert.deepStrictEqual(dependabotGaps(valid), []);
+});
+
+test("entry with directory first fails the Dependabot rules", () => {
+  const fixture = valid + `  - directory: "/y"
+    package-ecosystem: npm
+    schedule:
+      interval: monthly
+    groups:
+      packages:
+        patterns: ["*"]
+`;
+  assert.match(dependabotGaps(fixture).join("\n"), /must start with package-ecosystem/);
 });
 
 const pipEntry = valid.slice(valid.indexOf("  - package-ecosystem: 'pip'"));
