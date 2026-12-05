@@ -10,19 +10,23 @@
 #   make verify-python   the repository policy check, the policy unittest
 #                        suite, the pytest unit suite of tests/unit, and the
 #                        behave feature-discovery check of tests/smoke/features.
+#   make lint            the shared Ruff correctness check
+#                        (`ruff check --select E,F`) that `make ci` and the
+#                        nightly both run; Ruff comes from mise.
 #   make check           the developer gate; the same as verify.
-#   make ci              verify, plus the corrections records check
-#                        against BASE when BASE is set (CI passes the pull
-#                        request base commit): no record removed or renamed,
-#                        and the old corrections file does not come back.
+#   make ci              verify, plus the shared lint target and the
+#                        corrections records check against BASE when BASE is
+#                        set (CI passes the pull request base commit): no
+#                        record removed or renamed, and the old corrections
+#                        file does not come back.
 #
 # behave and pytest are not pinned here: they come from the Debian or Ubuntu
 # packages `python3-behave` and `python3-pytest`, and behave is 1.2.6, the
-# same version the images under test install. mise therefore pins only Node.
+# same version the images under test install. mise pins Node and Ruff.
 NODE_MAJOR := $(shell node -p "process.versions.node.split('.')[0]" 2>/dev/null)
 PYTHON ?= python3
 
-.PHONY: verify verify-template verify-python check ci
+.PHONY: verify verify-template verify-python lint check ci
 
 verify: verify-template verify-python
 
@@ -44,7 +48,11 @@ verify-python:
 	PYTHONPATH=. $(PYTHON) -m pytest -q tests/unit
 	PYTHONPATH=. $(PYTHON) policies/check_feature_discovery.py tests/smoke/features/
 
+lint:
+	@if ! command -v ruff >/dev/null 2>&1; then echo "FAIL: make lint requires Ruff 0.16.2 (mise install)"; exit 1; fi
+	ruff check --select E,F
+
 check: verify
 
-ci: verify
+ci: verify lint
 	@if [ -n "$(BASE)" ]; then node scripts/check-corrections.mjs --base "$(BASE)"; fi

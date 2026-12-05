@@ -8,3 +8,6 @@ lockfile = true
 # The template gate (make verify) runs scripts/check-template.mjs and the Node
 # tests. Node 24 LTS.
 node = "24.22.2"
+# The lint target (make lint, run by make ci and the nightly) runs
+# `ruff check --select E,F`. Ruff 0.16.2.
+ruff = "0.16.2"

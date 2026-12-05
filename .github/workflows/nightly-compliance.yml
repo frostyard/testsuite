@@ -19,17 +19,23 @@ jobs:
         with:
           persist-credentials: false
 
+      # Node and Ruff come from mise.toml and mise.lock (ADR-0043),
+      # checksum-verified, before the lint target runs.
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          install: true
+          install_args: node ruff
+          cache: true
+
       - name: Test repository policy and workflow contracts
         run: python3 -m unittest discover -s policies -p 'test_*.py'
 
       - name: Verify required quality assets
         run: python3 policies/check_repository.py
 
+      # The same shared target `make ci` uses in ci.yml.
       - name: Lint Python
-        uses: astral-sh/ruff-action@278981a28ce3188b1e39527901f38254bf3aac89 # v4.1.0
-        with:
-          args: check --select E,F
-          version: "0.16.2"
+        run: make lint
 
       - name: Compile Python
         run: python3 -m compileall -q policies tests
