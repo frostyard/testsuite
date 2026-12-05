@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-04",
+  "scope": "Lint gate: the shared make lint target and its Ruff 0.16.2 version check",
+  "correction": "The lint workflow guard only searched the lint recipe text for `ruff --version`, so replacing the real version check with a comment or `@true # ruff --version` kept every policy test green and `make lint` still accepted a scratch Ruff 0.0.0. The guard now runs the actual `make -s lint` in a temporary directory containing the repository Makefile and mise.toml, with an executable scratch Ruff first on PATH and all inherited make flags and exported Ruff variables removed. It asserts that a wrong version exits non-zero with the version-check diagnostic and never invokes `check`, and that the pinned 0.16.2 still runs `check --select E,F`.",
+  "evidence": "Blind independent review round 2 on 5d269ff: with the version-check recipe replaced by `@true`, all 12 policy tests passed and a scratch ruff 0.0.0 was accepted. The new behavioral tests test_lint_rejects_an_older_ruff_without_running_check, test_lint_rejects_a_version_on_stderr_without_running_check and test_lint_runs_check_with_the_pinned_ruff in policies/test_lint_workflow.py fail when only the version-check recipe is disabled.",
+  "promoted_to": "policies/test_lint_workflow.py"
+}

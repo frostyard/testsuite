@@ -55,16 +55,20 @@ note that tag negation is `~@wip`, not the `not @wip` form from behave 1.3.
 The repository gate needs no image and no cluster:
 
 ```bash
-mise install                                          # the pinned Node
+mise install                                          # the pinned Node and Ruff
 sudo apt-get install python3-behave python3-pytest    # behave 1.2.6, pytest
 make verify                                           # the gate `make check` also runs
-make ci                                               # verify, plus the corrections check
+make lint                                             # Ruff 0.16.2, the shared CI/nightly check
+make ci                                               # verify, lint, plus the corrections check
 ```
 
 `make verify` runs the template gate and its Node tests, then the repository
 policy check, the policy unittests, the pytest unit suite of `tests/unit` and
-the behave feature-discovery check of `tests/smoke/features`. Passing the unit
-suite does not replace a run against a live image.
+the behave feature-discovery check of `tests/smoke/features`. `make lint` runs
+the shared `ruff check --select E,F` with the mise-pinned Ruff, the same target
+the pull request gate and the nightly use. `make ci` runs verify, lint and the
+corrections check. Passing the unit suite does not replace a run against a live
+image.
 
 ## Submitting your change
 

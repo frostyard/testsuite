@@ -42,7 +42,7 @@ follow [authoring a testsuite scenario](docs/authoring-scenarios.md).
 ## Develop
 
 ```bash
-mise install                                          # the pinned Node
+mise install                                          # the pinned Node and Ruff
 sudo apt-get install python3-behave python3-pytest    # behave 1.2.6, pytest
 make ci                                               # what CI runs
 ```
