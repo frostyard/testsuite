@@ -24,7 +24,8 @@ This file is the canonical instruction file. `CLAUDE.md`, `GEMINI.md`,
   single `ruff check --select E,F` invocation, with Ruff 0.16.2 from
   `mise.toml`/`mise.lock`. `policies/test_lint_workflow.py` keeps both on that
   one target so a pull request cannot fall behind the nightly. Run
-  `make lint` before you push: `make verify` does not run Ruff.
+  `make lint` before you push; it fails closed when the `ruff` on PATH is not
+  the pinned version, and `make verify` does not run Ruff.
 - behave and pytest come from the distribution packages `python3-behave` and
   `python3-pytest`; mise pins Node and Ruff. No Python comes from pip.
 - A blocking review point adds a guard in the pull request that fixes it: a

@@ -12,7 +12,9 @@
 #                        behave feature-discovery check of tests/smoke/features.
 #   make lint            the shared Ruff correctness check
 #                        (`ruff check --select E,F`) that `make ci` and the
-#                        nightly both run; Ruff comes from mise.
+#                        nightly both run; Ruff comes from mise, and the
+#                        target fails closed when the ruff on PATH is not the
+#                        version pinned in mise.toml.
 #   make check           the developer gate; the same as verify.
 #   make ci              verify, plus the shared lint target and the
 #                        corrections records check against BASE when BASE is
@@ -25,6 +27,9 @@
 # same version the images under test install. mise pins Node and Ruff.
 NODE_MAJOR := $(shell node -p "process.versions.node.split('.')[0]" 2>/dev/null)
 PYTHON ?= python3
+# The one Ruff pin lives in mise.toml (mise.lock locks its checksums); the
+# lint target compares the ruff on PATH with it and fails closed otherwise.
+RUFF_PIN := $(shell sed -n 's/^ruff[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' mise.toml 2>/dev/null)
 
 .PHONY: verify verify-template verify-python lint check ci
 
@@ -49,7 +54,9 @@ verify-python:
 	PYTHONPATH=. $(PYTHON) policies/check_feature_discovery.py tests/smoke/features/
 
 lint:
-	@if ! command -v ruff >/dev/null 2>&1; then echo "FAIL: make lint requires Ruff 0.16.2 (mise install)"; exit 1; fi
+	@if [ -z "$(RUFF_PIN)" ]; then echo "FAIL: mise.toml has no ruff pin"; exit 1; fi
+	@if ! command -v ruff >/dev/null 2>&1; then echo "FAIL: make lint requires Ruff $(RUFF_PIN) (mise install)"; exit 1; fi
+	@if [ "$$(ruff --version 2>/dev/null)" != "ruff $(RUFF_PIN)" ]; then echo "FAIL: make lint requires Ruff $(RUFF_PIN), found $$(ruff --version 2>/dev/null || echo missing); run mise install and put its shims first on PATH"; exit 1; fi
 	ruff check --select E,F
 
 check: verify

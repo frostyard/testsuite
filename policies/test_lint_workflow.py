@@ -221,6 +221,16 @@ def assert_mise_pin(mise_toml: str, mise_lock: str) -> str:
     return pins[0]
 
 
+def assert_lint_version_gate(makefile: str) -> None:
+    if re.search(r"(?m)^RUFF_PIN\s*:?=.*mise\.toml", makefile) is None:
+        raise AssertionError("Makefile must read the Ruff version gate from the mise.toml pin")
+    recipe = "\n".join(make_recipe(makefile, SHARED_TARGET))
+    if "ruff --version" not in recipe:
+        raise AssertionError(
+            "the lint target must fail closed when ruff --version differs from the mise pin"
+        )
+
+
 def evaluate(files: dict[str, str]) -> dict[str, object]:
     """Apply the lint contract to a set of repository files, raising on violation."""
     makefile = files[MAKEFILE]
@@ -229,6 +239,7 @@ def evaluate(files: dict[str, str]) -> dict[str, object]:
 
     command = lint_command(makefile)
     assert_single_definition(makefile)
+    assert_lint_version_gate(makefile)
 
     if SHARED_TARGET not in make_dependencies(makefile, "ci"):
         raise AssertionError(
@@ -314,6 +325,13 @@ class LintWorkflowTests(unittest.TestCase):
         files = self.repository_files()
         files[MAKEFILE] = files[MAKEFILE].replace(RUFF_COMMAND, "ruff check --select E")
         self.assert_rejected(files, "must run exactly")
+
+    def test_lint_must_reject_a_wrong_ruff(self) -> None:
+        files = self.repository_files()
+        files[MAKEFILE] = "\n".join(
+            line for line in files[MAKEFILE].splitlines() if "ruff --version" not in line
+        )
+        self.assert_rejected(files, "must fail closed when ruff --version")
 
     def test_duplicate_ruff_definition_is_rejected(self) -> None:
         files = self.repository_files()
