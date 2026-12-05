@@ -10,7 +10,11 @@ request gate cannot fall behind the nightly's correctness check) while making
 the local gate run the same check.
 """
 
+import os
 import re
+import shutil
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -221,14 +225,9 @@ def assert_mise_pin(mise_toml: str, mise_lock: str) -> str:
     return pins[0]
 
 
-def assert_lint_version_gate(makefile: str) -> None:
+def assert_ruff_pin_source(makefile: str) -> None:
     if re.search(r"(?m)^RUFF_PIN\s*:?=.*mise\.toml", makefile) is None:
         raise AssertionError("Makefile must read the Ruff version gate from the mise.toml pin")
-    recipe = "\n".join(make_recipe(makefile, SHARED_TARGET))
-    if "ruff --version" not in recipe:
-        raise AssertionError(
-            "the lint target must fail closed when ruff --version differs from the mise pin"
-        )
 
 
 def evaluate(files: dict[str, str]) -> dict[str, object]:
@@ -239,7 +238,7 @@ def evaluate(files: dict[str, str]) -> dict[str, object]:
 
     command = lint_command(makefile)
     assert_single_definition(makefile)
-    assert_lint_version_gate(makefile)
+    assert_ruff_pin_source(makefile)
 
     if SHARED_TARGET not in make_dependencies(makefile, "ci"):
         raise AssertionError(
@@ -326,12 +325,93 @@ class LintWorkflowTests(unittest.TestCase):
         files[MAKEFILE] = files[MAKEFILE].replace(RUFF_COMMAND, "ruff check --select E")
         self.assert_rejected(files, "must run exactly")
 
-    def test_lint_must_reject_a_wrong_ruff(self) -> None:
-        files = self.repository_files()
-        files[MAKEFILE] = "\n".join(
-            line for line in files[MAKEFILE].splitlines() if "ruff --version" not in line
-        )
-        self.assert_rejected(files, "must fail closed when ruff --version")
+    RUFF_SCRIPT = r"""#!/bin/sh
+marker="${RUFF_MARKER:?}"
+printf '%s\n' "$*" >> "$marker"
+case "$1" in
+  --version)
+    case "${RUFF_MODE:?}" in
+      old) echo "ruff 0.0.0" ;;
+      stderr) echo "ruff 0.16.2" >&2 ;;
+      exact) echo "ruff 0.16.2" ;;
+      *) echo "unknown mode" >&2; exit 3 ;;
+    esac
+    ;;
+  check) ;;
+esac
+exit 0
+"""
+
+    def run_make_lint(
+        self, mode: str
+    ) -> tuple[subprocess.CompletedProcess, list[str]]:
+        """Run the real lint target with an executable scratch ruff first on PATH."""
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            shutil.copy(ROOT / MAKEFILE, root / MAKEFILE)
+            shutil.copy(ROOT / MISE_TOML, root / MISE_TOML)
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            ruff = bin_dir / "ruff"
+            ruff.write_text(self.RUFF_SCRIPT, encoding="utf-8")
+            ruff.chmod(0o755)
+            marker = root / "ruff-invocations"
+            environment = {
+                key: value
+                for key, value in os.environ.items()
+                if key
+                not in {
+                    "GNUMAKEFLAGS",
+                    "MAKEFLAGS",
+                    "MAKELEVEL",
+                    "MAKEOVERRIDES",
+                    "MFLAGS",
+                    "RUFF_MARKER",
+                    "RUFF_MODE",
+                    "RUFF_PIN",
+                }
+            }
+            environment["MAKEFLAGS"] = ""
+            environment["MFLAGS"] = ""
+            environment["PATH"] = os.pathsep.join(
+                (str(bin_dir), environment.get("PATH", ""))
+            ).rstrip(os.pathsep)
+            environment["RUFF_MARKER"] = str(marker)
+            environment["RUFF_MODE"] = mode
+            completed = subprocess.run(
+                ["make", "-s", "--no-print-directory", "lint"],
+                cwd=root,
+                env=environment,
+                text=True,
+                capture_output=True,
+                timeout=60,
+            )
+            invocations = (
+                marker.read_text(encoding="utf-8").splitlines() if marker.exists() else []
+            )
+            return completed, invocations
+
+    def test_lint_rejects_an_older_ruff_without_running_check(self) -> None:
+        completed, invocations = self.run_make_lint("old")
+        output = completed.stdout + completed.stderr
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertIn("requires Ruff 0.16.2", output)
+        self.assertIn("0.0.0", output)
+        self.assertNotIn("check --select E,F", invocations)
+        self.assertTrue(all(line == "--version" for line in invocations))
+
+    def test_lint_rejects_a_version_on_stderr_without_running_check(self) -> None:
+        completed, invocations = self.run_make_lint("stderr")
+        output = completed.stdout + completed.stderr
+        self.assertNotEqual(completed.returncode, 0)
+        self.assertIn("requires Ruff 0.16.2", output)
+        self.assertNotIn("check --select E,F", invocations)
+        self.assertTrue(all(line == "--version" for line in invocations))
+
+    def test_lint_runs_check_with_the_pinned_ruff(self) -> None:
+        completed, invocations = self.run_make_lint("exact")
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(invocations, ["--version", "check --select E,F"])
 
     def test_duplicate_ruff_definition_is_rejected(self) -> None:
         files = self.repository_files()
