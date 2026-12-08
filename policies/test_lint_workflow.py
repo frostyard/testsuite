@@ -10,11 +10,14 @@ request gate cannot fall behind the nightly's correctness check) while making
 the local gate run the same check.
 
 The guard reads the workflows as a small indentation-based YAML subset (jobs,
-job-level keys and steps) so it can tell *where* a command runs. A gate that is
-printed instead of run, skipped, allowed to fail, or placed in another job is
-rejected, while YAML that is behaviourally equivalent (quoting, key order, and
-trailing comments) still passes. The Ruff lock is checked per runner platform,
-and the lint probe runs a real failing ``ruff check`` through the real Makefile.
+job-level keys, steps and their mappings) so it can tell *where* and *how* a
+command runs. A gate that is printed, skipped, allowed to fail, given make or
+shell options, run through a custom shell, masked by environment variables, or
+placed in another job is rejected. YAML that is behaviourally equivalent
+(quoting, key order, trailing comments, one-command block scalars) still
+passes. Each Ruff platform is bound to the exact official URL, asset locator
+and sha256 digest; those digests were checked against the upstream release
+assets (see ``RUFF_ARTIFACTS``).
 """
 
 import os
@@ -46,23 +49,72 @@ REQUIRED_JOB = "Repository gate"
 COMPLIANCE_JOB = "Repository compliance"
 
 RUFF_INVOCATION = re.compile(r"^@?ruff\s+")
-CI_COMMAND = re.compile(r"^make\s+ci(?:\s|$)")
-NIGHTLY_COMMAND = re.compile(r"^make\s+lint$")
+CI_PREFIX = re.compile(r"^make\s+ci(?:\s|$)")
+NIGHTLY_PREFIX = re.compile(r"^make\s+lint(?:\s|$)")
 
 BLOCK_MARKERS = ("|", ">", "|-", ">-", "|+", ">+")
 
-# Every platform a GitHub-hosted runner can use needs a locked artifact. The
-# Linux x64 archive is the one ubuntu-latest installs.
-RUFF_PLATFORMS = {
-    "linux-x64": "ruff-x86_64-unknown-linux-gnu.tar.gz",
-    "linux-arm64": "ruff-aarch64-unknown-linux-gnu.tar.gz",
-    "linux-x64-musl": "ruff-x86_64-unknown-linux-musl.tar.gz",
-    "linux-arm64-musl": "ruff-aarch64-unknown-linux-musl.tar.gz",
-    "macos-x64": "ruff-x86_64-apple-darwin.tar.gz",
-    "macos-arm64": "ruff-aarch64-apple-darwin.tar.gz",
-    "windows-x64": "ruff-x86_64-pc-windows-msvc.zip",
+# The exact release asset, digest and API asset for each supported platform.
+# Digests were produced with `sha256sum` from the 7 files downloaded from
+# https://github.com/astral-sh/ruff/releases/tag/0.16.2 on 2026-12-08 and match
+# mise.lock. A Ruff bump must update this table together with mise.toml/lock.
+RUFF_ARTIFACTS = {
+    "linux-x64": (
+        "https://github.com/astral-sh/ruff/releases/download/0.16.2/"
+        "ruff-x86_64-unknown-linux-gnu.tar.gz",
+        "3d2c355e641ceb5b608a158c603768fcc908c5009c56c6e78da7487da033b92a",
+        "https://api.github.com/repos/astral-sh/ruff/releases/assets/505191728",
+    ),
+    "linux-arm64": (
+        "https://github.com/astral-sh/ruff/releases/download/0.16.2/"
+        "ruff-aarch64-unknown-linux-gnu.tar.gz",
+        "b2a2a2573455cc33af98f8a8fb49294c02d4e2e4a7f9e81844411f0a57f30318",
+        "https://api.github.com/repos/astral-sh/ruff/releases/assets/505191620",
+    ),
+    "linux-x64-musl": (
+        "https://github.com/astral-sh/ruff/releases/download/0.16.2/"
+        "ruff-x86_64-unknown-linux-musl.tar.gz",
+        "df690c6a80a7c41b6f1154dd0b5dfc152a209cafa06ffd3d4ff30f9751f4965c",
+        "https://api.github.com/repos/astral-sh/ruff/releases/assets/505191732",
+    ),
+    "linux-arm64-musl": (
+        "https://github.com/astral-sh/ruff/releases/download/0.16.2/"
+        "ruff-aarch64-unknown-linux-musl.tar.gz",
+        "7cc696f9d89cfeef02167301feedfc3017061fe45df3688b4f3589cde90a1139",
+        "https://api.github.com/repos/astral-sh/ruff/releases/assets/505191631",
+    ),
+    "macos-x64": (
+        "https://github.com/astral-sh/ruff/releases/download/0.16.2/"
+        "ruff-x86_64-apple-darwin.tar.gz",
+        "6648fa7a7c95b087c5b9d269d8b9a567fae091bdef3993f77cc7531a01bd7266",
+        "https://api.github.com/repos/astral-sh/ruff/releases/assets/505191712",
+    ),
+    "macos-arm64": (
+        "https://github.com/astral-sh/ruff/releases/download/0.16.2/"
+        "ruff-aarch64-apple-darwin.tar.gz",
+        "fbf6cbc23d254b0bc03a6fb2b1b04efb917fe5ce068d027e735ce7ed65b9bed6",
+        "https://api.github.com/repos/astral-sh/ruff/releases/assets/505191610",
+    ),
+    "windows-x64": (
+        "https://github.com/astral-sh/ruff/releases/download/0.16.2/"
+        "ruff-x86_64-pc-windows-msvc.zip",
+        "84d2c6761bef8a299156bd24559aa1499024041b378dcb5e70ee85f7df12b1af",
+        "https://api.github.com/repos/astral-sh/ruff/releases/assets/505191722",
+    ),
 }
 RUNNER_PLATFORMS = ("linux-x64", "linux-arm64", "macos-x64", "macos-arm64", "windows-x64")
+RUFF_BACKEND = "aqua:astral-sh/ruff"
+
+# Environment variables that can change how make runs or which shell it uses.
+DENIED_ENV = {
+    "GNUMAKEFLAGS",
+    "MAKELEVEL",
+    "MAKEFLAGS",
+    "MAKEFILES",
+    "MAKEOVERRIDES",
+    "MFLAGS",
+    "SHELL",
+}
 
 
 def read(relative_path: str) -> str:
@@ -182,10 +234,79 @@ def scalar_key(
     return None
 
 
+def block_body(
+    lines: list[str], key: str, parent_indent: int
+) -> tuple[list[str] | None, str | None]:
+    """Return the body lines under ``key`` at ``parent_indent``, or its inline value."""
+    for index, line in enumerate(lines):
+        match = re.match(rf"^(\s*){re.escape(key)}:\s*(.*)$", line)
+        if match is None or len(match.group(1)) != parent_indent:
+            continue
+        inline = strip_comment(match.group(2)).strip()
+        if inline:
+            return None, inline
+        body = []
+        for later in lines[index + 1:]:
+            if not later.strip() or later.lstrip().startswith("#"):
+                continue
+            if indent_of(later) <= parent_indent:
+                break
+            body.append(later)
+        return body, None
+    return None, None
+
+
+def child_keys(lines: list[str], key: str, parent_indent: int) -> list[str]:
+    body, inline = block_body(lines, key, parent_indent)
+    if inline is not None:
+        if inline.startswith("{") and inline.endswith("}"):
+            return re.findall(r"([A-Za-z_][A-Za-z0-9_.-]*)\s*:", inline)
+        raise AssertionError(f"unsupported inline {key} mapping: {inline!r}")
+    if not body:
+        return []
+    child_indent = min(indent_of(line) for line in body)
+    keys = []
+    for line in body:
+        match = re.match(r"^([A-Za-z_][A-Za-z0-9_.-]*):", line.strip())
+        if indent_of(line) == child_indent and match is not None:
+            keys.append(match.group(1))
+    return keys
+
+
+def nested_value(
+    lines: list[str], outer: str, inner: str, leaf: str, parent_indent: int
+) -> str | None:
+    body, inline = block_body(lines, outer, parent_indent)
+    if inline is not None:
+        raise AssertionError(f"unsupported inline {outer} mapping: {inline!r}")
+    if not body:
+        return None
+    body_indent = min(indent_of(line) for line in body)
+    inner_body, inner_inline = block_body(body, inner, body_indent)
+    if inner_inline is not None:
+        raise AssertionError(f"unsupported inline {inner} mapping: {inner_inline!r}")
+    if not inner_body:
+        return None
+    leaf_indent = min(indent_of(line) for line in inner_body)
+    return scalar_key(inner_body, leaf, leaf_indent, leaf_indent + 1)
+
+
 @dataclass(frozen=True)
 class Step:
     index: int
     text: str
+
+    @property
+    def lines(self) -> list[str]:
+        return self.text.splitlines()
+
+    @property
+    def key_indent(self) -> int:
+        first = indent_of(self.lines[0])
+        if self.lines[0].lstrip().startswith("- "):
+            first += 2
+        nested = [indent_of(line) for line in self.lines[1:] if line.strip()]
+        return min([first, *nested]) if nested else first
 
     @property
     def uses(self) -> str | None:
@@ -197,23 +318,50 @@ class Step:
         return step_run(self.text)
 
     def value(self, key: str) -> str | None:
-        return scalar_key(self.text.splitlines(), key)
+        return scalar_key(self.lines, key)
 
 
 @dataclass
 class Job:
     key: str
     text: str
+    key_indent: int = 0
     steps: list[Step] = field(default_factory=list)
 
+    @property
+    def lines(self) -> list[str]:
+        return self.text.splitlines()
+
     def header(self, key: str) -> str | None:
-        lines = self.text.splitlines()[1:]
-        stop = len(lines)
-        for index, line in enumerate(lines):
-            if re.match(r"^\s*steps:\s*(?:#.*)?$", line):
-                stop = index
-                break
-        return scalar_key(lines[:stop], key)
+        return scalar_key(self.lines, key, self.key_indent, self.key_indent + 1)
+
+    def needs(self) -> list[str]:
+        for index, line in enumerate(self.lines):
+            match = re.match(r"^(\s*)needs:\s*(.*)$", line)
+            if match is None or len(match.group(1)) != self.key_indent:
+                continue
+            value = strip_comment(match.group(2)).strip()
+            if value:
+                if value.startswith("[") and value.endswith("]"):
+                    return [
+                        unquote(item.strip())
+                        for item in value[1:-1].split(",")
+                        if item.strip()
+                    ]
+                if value.startswith("${{"):
+                    raise AssertionError(f"the {self.key} job has dynamic needs")
+                return value.split()
+            names = []
+            for later in self.lines[index + 1:]:
+                if not later.strip():
+                    continue
+                if indent_of(later) <= self.key_indent:
+                    break
+                item = re.match(r"^-\s*(\S+)\s*$", later.strip())
+                if item is not None:
+                    names.append(unquote(item.group(1)))
+            return names
+        return []
 
     @property
     def name(self) -> str | None:
@@ -264,7 +412,15 @@ def build_job(key: str, lines: list[str]) -> Job:
                 current.append(line)
         if current is not None:
             steps.append(Step(len(steps), "\n".join(current)))
-    return Job(key=key, text="\n".join(lines), steps=steps)
+
+    job_indent = indent_of(lines[0])
+    nested = [
+        indent_of(line)
+        for line in lines[1:]
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    key_indent = min(nested) if nested else job_indent + 2
+    return Job(key=key, text="\n".join(lines), key_indent=key_indent, steps=steps)
 
 
 def parse_workflow(text: str) -> list[Job]:
@@ -334,27 +490,84 @@ def assert_job_cannot_skip(job: Job, source: str) -> None:
         raise AssertionError(
             f"the {job.name} job in {source} must not set continue-on-error"
         )
+    needs = job.needs()
+    if needs:
+        raise AssertionError(
+            f"the {job.name} job in {source} must not depend on other jobs through needs: "
+            f"{needs}"
+        )
 
 
-MASKING = (
-    re.compile(r"\|\|\s*(?:true|:|exit\s+0)\b"),
-    re.compile(r";\s*exit\s+0\b"),
-    re.compile(r";\s*true\s*$"),
-)
+def assert_at_most_once(
+    lines: list[str], keys: tuple[str, ...], parent_indent: int, source: str
+) -> None:
+    for key in keys:
+        pattern = re.compile(rf"^\s{{0,{parent_indent}}}(?:- )?{re.escape(key)}:\s*")
+        if sum(1 for line in lines if pattern.match(line)) > 1:
+            raise AssertionError(f"{source} must define {key} at most once")
 
 
-def gate_steps(job: Job, pattern: re.Pattern) -> list[Step]:
+def accepted_shell(value: str | None) -> bool:
+    return value is None or unquote(value) == "bash"
+
+
+def assert_no_denied_env(
+    lines: list[str], parent_indent: int, source: str, location: str
+) -> None:
+    denied = sorted(set(child_keys(lines, "env", parent_indent)) & DENIED_ENV)
+    if denied:
+        raise AssertionError(
+            f"{source} must not set {', '.join(denied)} in the {location} environment"
+        )
+
+
+def accepted_ci_run(run: str) -> bool:
+    """Accept exactly `make ci` with the known Python and BASE assignments."""
+    lines = [line.strip() for line in run.splitlines() if line.strip()]
+    if len(lines) != 1:
+        return False
+    tokens = lines[0].split()
+    if tokens[:2] != ["make", "ci"]:
+        return False
+    seen = set()
+    for token in tokens[2:]:
+        if "=" not in token:
+            return False
+        name, value = token.split("=", 1)
+        if name in seen:
+            return False
+        seen.add(name)
+        if name == "PYTHON" and value == "/usr/bin/python3":
+            continue
+        if name == "BASE" and value == '"$BASE"':
+            continue
+        return False
+    return "BASE" in seen
+
+
+def accepted_nightly_run(run: str) -> bool:
+    lines = [line.strip() for line in run.splitlines() if line.strip()]
+    return lines == ["make lint"]
+
+
+def gate_steps(job: Job, prefix: re.Pattern) -> list[Step]:
     found = []
     for step in job.steps:
         commands = [line.strip() for line in step.run.splitlines() if line.strip()]
-        if any(pattern.match(command) for command in commands):
+        if any(prefix.match(command) for command in commands):
             found.append(step)
     return found
 
 
 def assert_step_is_a_real_gate(
-    step: Step, pattern: re.Pattern, command: str, source: str
+    step: Step, accepted, command: str, source: str
 ) -> None:
+    assert_at_most_once(
+        step.lines,
+        ("run", "env", "if", "continue-on-error", "shell", "working-directory", "uses"),
+        step.key_indent,
+        source,
+    )
     condition = step.value("if")
     if condition is not None and not is_true(condition):
         raise AssertionError(
@@ -365,19 +578,22 @@ def assert_step_is_a_real_gate(
         raise AssertionError(
             f"{source} must not set continue-on-error on the `{command}` step"
         )
-
-    commands = [line.strip() for line in step.run.splitlines() if line.strip()]
-    matches = [line for line in commands if pattern.match(line)]
-    if not matches:
+    shell = step.value("shell")
+    if not accepted_shell(shell):
         raise AssertionError(
-            f"{source} must run `{command}` as a command, not print or dry-run it"
+            f"{source} must not run `{command}` through a custom shell; found {shell!r}"
         )
-    for line in matches:
-        for masking in MASKING:
-            if masking.search(line):
-                raise AssertionError(
-                    f"{source} must not tolerate a failing `{command}`: {line!r}"
-                )
+    if step.value("working-directory") is not None:
+        raise AssertionError(
+            f"{source} must not change the working directory of the `{command}` step"
+        )
+    assert_no_denied_env(step.lines, step.key_indent, source, f"`{command}` step")
+
+    if not accepted(step.run):
+        raise AssertionError(
+            f"{source} must run `{command}` as one plain command with only the "
+            f"accepted arguments; found {step.run!r}"
+        )
 
 
 def assertion_mise_step(job: Job, source: str, command: str) -> int:
@@ -426,21 +642,18 @@ def assertion_no_direct_ruff(workflow: str, source: str) -> None:
 
 
 def ci_lint_step(job: Job) -> int:
-    steps = gate_steps(job, CI_COMMAND)
+    steps = gate_steps(job, CI_PREFIX)
     if len(steps) != 1:
         raise AssertionError(
             f"{CI} must run `make ci` exactly once in the {REQUIRED_JOB} job, "
             f"found {len(steps)}"
         )
     step = steps[0]
-    run = step.run
-    if 'BASE="$BASE"' not in run:
-        raise AssertionError(f'{CI} `make ci` must still pass BASE="$BASE"')
     return step.index
 
 
 def nightly_lint_step(job: Job) -> int:
-    steps = gate_steps(job, NIGHTLY_COMMAND)
+    steps = gate_steps(job, NIGHTLY_PREFIX)
     if len(steps) != 1:
         raise AssertionError(
             f"{NIGHTLY} must run the shared `make lint` target exactly once in the "
@@ -458,16 +671,58 @@ def assert_ci_base(workflow: str) -> None:
         )
 
 
+def assert_workflow_context(text: str, source: str) -> None:
+    lines = text.splitlines()
+    assert_at_most_once(lines, ("env", "defaults"), 0, source)
+    assert_no_denied_env(lines, 0, source, "workflow")
+    shell = nested_value(lines, "defaults", "run", "shell", 0)
+    if not accepted_shell(shell):
+        raise AssertionError(
+            f"{source} must not set a custom default run shell; found {shell!r}"
+        )
+    if nested_value(lines, "defaults", "run", "working-directory", 0) is not None:
+        raise AssertionError(f"{source} must not set a default working directory")
+
+
+def assert_job_context(job: Job, source: str) -> None:
+    assert_at_most_once(
+        job.lines,
+        ("name", "if", "continue-on-error", "needs", "env", "defaults"),
+        job.key_indent,
+        source,
+    )
+    assert_no_denied_env(job.lines, job.key_indent, source, f"{job.name} job")
+    shell = nested_value(job.lines, "defaults", "run", "shell", job.key_indent)
+    if not accepted_shell(shell):
+        raise AssertionError(
+            f"{source} must not set a custom default run shell in the {job.name} job"
+        )
+    if nested_value(job.lines, "defaults", "run", "working-directory", job.key_indent):
+        raise AssertionError(
+            f"{source} must not set a default working directory in the {job.name} job"
+        )
+
+
 def assert_ruff_pin_source(makefile: str) -> None:
     if re.search(r"(?m)^RUFF_PIN\s*:?=.*mise\.toml", makefile) is None:
         raise AssertionError("Makefile must read the Ruff version gate from the mise.toml pin")
 
 
+def assert_lockfile_enabled(mise_toml: str) -> None:
+    block = re.search(r"(?ms)^\[settings\]\s*\n(.*?)(?=^\[|\Z)", mise_toml)
+    if block is None or re.search(
+        r"(?m)^lockfile\s*=\s*true\s*(?:#.*)?$", block.group(1)
+    ) is None:
+        raise AssertionError("mise.toml must enable the lockfile")
+
+
 def ruff_lock_body(mise_lock: str) -> str:
-    block = re.search(r"(?ms)^\[\[tools\.ruff\]\](.*?)(?=^\[\[|\Z)", mise_lock)
-    if block is None:
-        raise AssertionError("mise.lock must carry the ruff tool entry")
-    return block.group(1)
+    entries = re.findall(r"(?ms)^\[\[tools\.ruff\]\](.*?)(?=^\[\[|\Z)", mise_lock)
+    if len(entries) != 1:
+        raise AssertionError(
+            f"mise.lock must carry exactly 1 ruff tool entry, found {len(entries)}"
+        )
+    return entries[0]
 
 
 def ruff_lock_platforms(mise_lock: str) -> dict[str, str]:
@@ -489,34 +744,45 @@ def assert_mise_pin(mise_toml: str, mise_lock: str) -> str:
         raise AssertionError(f"mise.toml must pin ruff exactly once, found {len(pins)}")
     if pins[0] != RUFF_VERSION:
         raise AssertionError(f"mise.toml must pin ruff {RUFF_VERSION}, found {pins[0]!r}")
+    assert_lockfile_enabled(mise_toml)
 
     body = ruff_lock_body(mise_lock)
     if re.search(rf'(?m)^version = "{re.escape(RUFF_VERSION)}"$', body) is None:
         raise AssertionError(f"mise.lock must lock ruff {RUFF_VERSION}")
+    backends = re.findall(r'(?m)^backend = "([^"]+)"$', body)
+    if backends != [RUFF_BACKEND]:
+        raise AssertionError(
+            f"mise.lock must use the {RUFF_BACKEND} backend, found {backends}"
+        )
 
     platforms = ruff_lock_platforms(mise_lock)
     for platform in RUNNER_PLATFORMS:
         if platform not in platforms:
             raise AssertionError(
-                f"mise.lock must carry a sha256 checksum for the ruff {platform} platform"
+                f"mise.lock must carry the exact official ruff {platform} entry"
             )
+    unknown = sorted(set(platforms) - set(RUFF_ARTIFACTS))
+    if unknown:
+        raise AssertionError(
+            f"mise.lock has ruff platforms without a verified pin: {unknown}"
+        )
+
     for platform, section in platforms.items():
-        checksum = re.search(r'(?m)^checksum = "sha256:([0-9a-f]{64})"$', section)
-        if checksum is None:
+        url, digest, api_url = RUFF_ARTIFACTS[platform]
+        checksum = re.search(r'(?m)^checksum = "([^"]+)"$', section)
+        if checksum is None or checksum.group(1) != f"sha256:{digest}":
             raise AssertionError(
-                f"mise.lock must carry a sha256 checksum for the ruff {platform} platform"
+                f"mise.lock must carry the locked sha256 checksum for ruff {platform}"
             )
-        if set(checksum.group(1)) == {"0"}:
-            raise AssertionError(f"mise.lock ruff {platform} checksum is a placeholder")
-        url = re.search(r'(?m)^url = "([^"]+)"$', section)
-        if url is None or f"ruff/releases/download/{RUFF_VERSION}/" not in url.group(1):
+        download = re.search(r'(?m)^url = "([^"]+)"$', section)
+        if download is None or download.group(1) != url:
             raise AssertionError(
-                f"mise.lock ruff {platform} download URL must be {RUFF_VERSION}"
+                f"mise.lock must use the exact official download URL for ruff {platform}"
             )
-        artifact = RUFF_PLATFORMS.get(platform)
-        if artifact is not None and not url.group(1).endswith(artifact):
+        asset = re.search(r'(?m)^url_api = "([^"]+)"$', section)
+        if asset is None or asset.group(1) != api_url:
             raise AssertionError(
-                f"mise.lock ruff {platform} checksum must describe {artifact}"
+                f"mise.lock must use the exact official asset locator for ruff {platform}"
             )
     return pins[0]
 
@@ -536,21 +802,25 @@ def evaluate(files: dict[str, str]) -> dict[str, object]:
             f"the Makefile ci target must depend on the shared {SHARED_TARGET} target"
         )
 
+    assert_workflow_context(ci, CI)
+    assert_workflow_context(nightly, NIGHTLY)
     ci_job = named_job(ci, REQUIRED_JOB, CI)
     nightly_job = named_job(nightly, COMPLIANCE_JOB, NIGHTLY)
     assert_job_cannot_skip(ci_job, CI)
     assert_job_cannot_skip(nightly_job, NIGHTLY)
+    assert_job_context(ci_job, CI)
+    assert_job_context(nightly_job, NIGHTLY)
 
     assertion_no_direct_ruff(ci, CI)
     assertion_no_direct_ruff(nightly, NIGHTLY)
 
     ci_index = ci_lint_step(ci_job)
-    assert_step_is_a_real_gate(ci_job.steps[ci_index], CI_COMMAND, "make ci", CI)
+    assert_step_is_a_real_gate(ci_job.steps[ci_index], accepted_ci_run, "make ci", CI)
     assert_ci_base(ci)
 
     nightly_index = nightly_lint_step(nightly_job)
     assert_step_is_a_real_gate(
-        nightly_job.steps[nightly_index], NIGHTLY_COMMAND, "make lint", NIGHTLY
+        nightly_job.steps[nightly_index], accepted_nightly_run, "make lint", NIGHTLY
     )
 
     mise_ci = assertion_mise_step(ci_job, CI, "make ci")
@@ -575,6 +845,9 @@ def evaluate(files: dict[str, str]) -> dict[str, object]:
 
 
 class LintWorkflowTests(unittest.TestCase):
+    CI_RUN = '      - run: make ci PYTHON=/usr/bin/python3 BASE="$BASE"'
+    NIGHTLY_RUN = "        run: make lint"
+
     def repository_files(self) -> dict[str, str]:
         return {relative_path: read(relative_path) for relative_path in FILES}
 
@@ -584,6 +857,15 @@ class LintWorkflowTests(unittest.TestCase):
     def assert_rejected(self, files: dict[str, str], pattern: str) -> None:
         with self.assertRaisesRegex(AssertionError, pattern):
             self.assert_contract(files)
+
+    def set_ci_run(self, files: dict[str, str], run: str) -> None:
+        if "\n" in run:
+            replacement = "      - run: |\n" + "\n".join(
+                f"          {line}" for line in run.splitlines()
+            )
+        else:
+            replacement = f"      - run: {run}"
+        files[CI] = files[CI].replace(self.CI_RUN, replacement, 1)
 
     def test_repository_contract_holds(self) -> None:
         contract = self.assert_contract(self.repository_files())
@@ -610,21 +892,59 @@ class LintWorkflowTests(unittest.TestCase):
         files[CI] = files[CI].replace('make ci PYTHON=/usr/bin/python3 BASE="$BASE"', "make verify")
         self.assert_rejected(files, "must run `make ci`")
 
-    def test_ci_cannot_print_make_ci(self) -> None:
-        files = self.repository_files()
-        files[CI] = files[CI].replace(
-            'run: make ci PYTHON=/usr/bin/python3 BASE="$BASE"',
-            'run: echo "make ci PYTHON=/usr/bin/python3 BASE=\\"$BASE\\""',
+    def test_gate_invocation_grammar(self) -> None:
+        accepted = (
+            'make ci PYTHON=/usr/bin/python3 BASE="$BASE"',
+            'make ci BASE="$BASE" PYTHON=/usr/bin/python3',
+            'make ci BASE="$BASE"',
+            'make ci PYTHON=/usr/bin/python3 BASE="$BASE"  # gate',
         )
-        self.assert_rejected(files, "must run `make ci`")
+        for run in accepted:
+            with self.subTest(accepted=run):
+                files = self.repository_files()
+                self.set_ci_run(files, run)
+                self.assert_contract(files)
 
-    def test_ci_cannot_dry_run_make_ci(self) -> None:
-        files = self.repository_files()
-        files[CI] = files[CI].replace(
-            'run: make ci PYTHON=/usr/bin/python3 BASE="$BASE"',
-            'run: make -n ci PYTHON=/usr/bin/python3 BASE="$BASE"',
+        rejected = (
+            "make ci -n",
+            "make ci -i",
+            "make ci -t",
+            "make ci -f other.mk",
+            "make ci SHELL=/bin/false",
+            "make ci MAKELEVEL=0",
+            "make ci &",
+            "make ci || echo ok",
+            "make ci || /bin/true",
+            "make ci; true",
+            "make -n ci",
+            'echo "make ci"',
+            "set +e\nmake ci PYTHON=/usr/bin/python3 BASE=\"$BASE\"\nexit 0",
         )
-        self.assert_rejected(files, "must run `make ci`")
+        for run in rejected:
+            with self.subTest(rejected=run):
+                files = self.repository_files()
+                self.set_ci_run(files, run)
+                self.assert_rejected(files, "must run `make ci`")
+
+    def test_nightly_invocation_grammar(self) -> None:
+        accepted = ("make lint", "make lint  # nightly", "make lint")
+        for run in accepted:
+            with self.subTest(accepted=run):
+                files = self.repository_files()
+                files[NIGHTLY] = files[NIGHTLY].replace(self.NIGHTLY_RUN, f"        run: {run}")
+                self.assert_contract(files)
+        rejected = (
+            "make lint -n",
+            "make -n lint",
+            "make lint &",
+            "make lint || true",
+            "make lint; true",
+        )
+        for run in rejected:
+            with self.subTest(rejected=run):
+                files = self.repository_files()
+                files[NIGHTLY] = files[NIGHTLY].replace(self.NIGHTLY_RUN, f"        run: {run}")
+                self.assert_rejected(files, "must run.*`make lint`")
 
     def test_ci_cannot_tolerate_a_failure(self) -> None:
         files = self.repository_files()
@@ -632,12 +952,12 @@ class LintWorkflowTests(unittest.TestCase):
             'run: make ci PYTHON=/usr/bin/python3 BASE="$BASE"',
             'run: make ci PYTHON=/usr/bin/python3 BASE="$BASE" || true',
         )
-        self.assert_rejected(files, "must not tolerate a failing `make ci`")
+        self.assert_rejected(files, "must run `make ci`")
 
     def test_ci_cannot_continue_on_error(self) -> None:
         files = self.repository_files()
         files[CI] = files[CI].replace(
-            '      - run: make ci PYTHON=/usr/bin/python3 BASE="$BASE"',
+            self.CI_RUN,
             '      - continue-on-error: true\n'
             '        run: make ci PYTHON=/usr/bin/python3 BASE="$BASE"',
         )
@@ -646,9 +966,17 @@ class LintWorkflowTests(unittest.TestCase):
     def test_ci_cannot_skip_the_gate_step(self) -> None:
         files = self.repository_files()
         files[CI] = files[CI].replace(
-            '      - run: make ci PYTHON=/usr/bin/python3 BASE="$BASE"',
+            self.CI_RUN,
             '      - if: false\n'
             '        run: make ci PYTHON=/usr/bin/python3 BASE="$BASE"',
+        )
+        self.assert_rejected(files, "must not skip the `make ci` step")
+
+    def test_ci_gate_step_keys_after_the_run_are_read(self) -> None:
+        files = self.repository_files()
+        files[CI] = files[CI].replace(
+            self.CI_RUN,
+            self.CI_RUN + "\n        if: false",
         )
         self.assert_rejected(files, "must not skip the `make ci` step")
 
@@ -660,6 +988,33 @@ class LintWorkflowTests(unittest.TestCase):
         )
         self.assert_rejected(files, "must not be skipped")
 
+    def test_ci_gate_job_keys_after_steps_are_read(self) -> None:
+        for key in ("    if: false\n", "    continue-on-error: true\n"):
+            with self.subTest(key=key.strip()):
+                files = self.repository_files()
+                files[CI] = files[CI] + key
+                self.assert_rejected(files, "Repository gate")
+
+    def test_ci_gate_job_cannot_depend_on_another_job(self) -> None:
+        files = self.repository_files()
+        files[CI] = files[CI].replace(
+            "  gate:\n    name: Repository gate\n",
+            "  gate:\n    name: Repository gate\n    needs: [prepare]\n",
+        )
+        self.assert_rejected(files, "must not depend on other jobs")
+
+    def test_nightly_gate_cannot_needs_a_skipped_job(self) -> None:
+        files = self.repository_files()
+        files[NIGHTLY] = files[NIGHTLY].replace(
+            "  repository-compliance:\n    name: Repository compliance\n",
+            "  repository-compliance:\n    name: Repository compliance\n    needs: [codeql]\n",
+        )
+        files[NIGHTLY] = files[NIGHTLY].replace(
+            "  codeql:\n    name: Python security scan\n",
+            "  codeql:\n    name: Python security scan\n    if: false\n",
+        )
+        self.assert_rejected(files, "must not depend on other jobs")
+
     def test_ci_must_keep_the_required_job_name(self) -> None:
         files = self.repository_files()
         files[CI] = files[CI].replace("name: Repository gate", "name: Gate")
@@ -669,14 +1024,6 @@ class LintWorkflowTests(unittest.TestCase):
         files = self.repository_files()
         files[NIGHTLY] = files[NIGHTLY].replace("run: make lint", "run: make verify")
         self.assert_rejected(files, "must run the shared `make lint` target")
-
-    def test_nightly_target_accepts_a_trailing_comment(self) -> None:
-        files = self.repository_files()
-        files[NIGHTLY] = files[NIGHTLY].replace(
-            "run: make lint", "run: make lint  # the shared gate"
-        )
-        contract = self.assert_contract(files)
-        self.assertEqual(contract["command"], RUFF_COMMAND)
 
     def test_direct_ruff_invocation_is_rejected(self) -> None:
         files = self.repository_files()
@@ -713,6 +1060,59 @@ class LintWorkflowTests(unittest.TestCase):
             "      - name: Initialize CodeQL\n",
         )
         self.assert_rejected(files, "must run the shared `make lint` target exactly once")
+
+    def test_step_shell_context_is_rejected(self) -> None:
+        for extra in ("\n        shell: true {0}", "\n        working-directory: elsewhere"):
+            with self.subTest(extra=extra.strip()):
+                files = self.repository_files()
+                files[CI] = files[CI].replace(self.CI_RUN, self.CI_RUN + extra, 1)
+                self.assert_rejected(files, "must not")
+
+    def test_workflow_shell_context_is_rejected(self) -> None:
+        for block in (
+            "defaults:\n  run:\n    shell: true {0}\n\n",
+            "defaults:\n  run:\n    working-directory: elsewhere\n\n",
+        ):
+            with self.subTest(block=block.strip()):
+                files = self.repository_files()
+                files[CI] = files[CI].replace("jobs:\n", block + "jobs:\n", 1)
+                self.assert_rejected(files, "must not")
+
+    def test_job_shell_context_is_rejected(self) -> None:
+        for block in (
+            "    defaults:\n      run:\n        shell: true {0}\n",
+            "    defaults:\n      run:\n        working-directory: elsewhere\n",
+        ):
+            with self.subTest(block=block.strip()):
+                files = self.repository_files()
+                files[CI] = files[CI].replace(
+                    "    name: Repository gate\n",
+                    "    name: Repository gate\n" + block,
+                    1,
+                )
+                self.assert_rejected(files, "must not")
+
+    def test_make_environment_cannot_mask_the_gate(self) -> None:
+        cases = (
+            ("workflow", "env:\n  MAKEFLAGS: -n\n\n"),
+            ("job", None),
+            ("step", "          MAKEFLAGS: -n\n"),
+        )
+        for location, block in cases:
+            with self.subTest(location=location):
+                files = self.repository_files()
+                if location == "workflow":
+                    files[CI] = files[CI].replace("jobs:\n", block + "jobs:\n", 1)
+                elif location == "job":
+                    files[CI] = files[CI].replace(
+                        "    name: Repository gate\n",
+                        "    name: Repository gate\n    env:\n      MFLAGS: -i\n",
+                        1,
+                    )
+                else:
+                    base = "          BASE: ${{ github.event.pull_request.base.sha || '' }}"
+                    files[CI] = files[CI].replace(base, block + base, 1)
+                self.assert_rejected(files, "must not set")
 
     RUFF_SCRIPT = r"""#!/bin/sh
 marker="${RUFF_MARKER:?}"
@@ -851,21 +1251,45 @@ exit 0
         )
         self.assert_rejected(files, "linux-x64")
 
-    def test_mise_lock_rejects_a_wrong_version_download(self) -> None:
+    def test_mise_lock_rejects_a_changed_checksum(self) -> None:
         files = self.repository_files()
         files[MISE_LOCK] = files[MISE_LOCK].replace(
-            "ruff/releases/download/0.16.2/ruff-x86_64-unknown-linux-gnu.tar.gz",
-            "ruff/releases/download/0.15.0/ruff-x86_64-unknown-linux-gnu.tar.gz",
+            "3d2c355e641ceb5b608a158c603768fcc908c5009c56c6e78da7487da033b92a",
+            "f" * 64,
         )
-        self.assert_rejected(files, "linux-x64 download URL must be 0.16.2")
+        self.assert_rejected(files, "checksum for ruff linux-x64")
 
-    def test_mise_lock_rejects_a_checksum_for_the_wrong_artifact(self) -> None:
+    def test_mise_lock_rejects_swapped_checksums(self) -> None:
+        files = self.repository_files()
+        linux = "3d2c355e641ceb5b608a158c603768fcc908c5009c56c6e78da7487da033b92a"
+        macos = "fbf6cbc23d254b0bc03a6fb2b1b04efb917fe5ce068d027e735ce7ed65b9bed6"
+        files[MISE_LOCK] = files[MISE_LOCK].replace(linux, "SWAP").replace(macos, linux).replace(
+            "SWAP", macos
+        )
+        self.assert_rejected(files, "checksum for ruff")
+
+    def test_mise_lock_rejects_a_changed_host(self) -> None:
         files = self.repository_files()
         files[MISE_LOCK] = files[MISE_LOCK].replace(
-            "ruff/releases/download/0.16.2/ruff-x86_64-unknown-linux-gnu.tar.gz",
-            "ruff/releases/download/0.16.2/ruff-aarch64-unknown-linux-gnu.tar.gz",
+            "https://github.com/astral-sh/ruff/releases/download/0.16.2/",
+            "https://example.com/astral-sh/ruff/releases/download/0.16.2/",
         )
-        self.assert_rejected(files, "linux-x64 checksum must describe")
+        self.assert_rejected(files, "official download URL")
+
+    def test_mise_lock_rejects_a_changed_backend(self) -> None:
+        files = self.repository_files()
+        files[MISE_LOCK] = files[MISE_LOCK].replace(RUFF_BACKEND, "aqua:example/ruff")
+        self.assert_rejected(files, "backend")
+
+    def test_mise_lock_rejects_a_duplicate_ruff_entry(self) -> None:
+        files = self.repository_files()
+        files[MISE_LOCK] += '\n[[tools.ruff]]\nversion = "0.16.2"\n'
+        self.assert_rejected(files, "exactly 1 ruff tool entry")
+
+    def test_mise_toml_must_enable_the_lockfile(self) -> None:
+        files = self.repository_files()
+        files[MISE_TOML] = files[MISE_TOML].replace("lockfile = true", "lockfile = false")
+        self.assert_rejected(files, "enable the lockfile")
 
     def test_tools_must_be_provisioned_before_lint(self) -> None:
         files = self.repository_files()

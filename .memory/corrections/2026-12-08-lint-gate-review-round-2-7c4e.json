@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-08",
+  "scope": "Lint gate: the shared Ruff target, its gate job mapping and the pinned platform artifacts",
+  "correction": "Round 1 review found that the lint guard read only the part of a job before its steps, accepted any command that began with the gate name regardless of make or shell options, and matched Ruff lock entries by format and URL substring. The guard now reads job keys after steps and rejects needs, validates the whole invocation against an explicit grammar, rejects denied make and shell environment variables and custom shells or working directories anywhere in the gate context, and binds each platform to its exact official URL, API asset and sha256 digest with one backend, one lock entry and an enabled lockfile.",
+  "evidence": "Independent review round 2 on 8c9e6a4 reproduced make ci -n/-i/-t, make -f, job and step env MAKEFLAGS, background &, || echo, || /bin/true, a multiline set +e mask and shell: true {0}; it also showed if and continue-on-error after steps were invisible and a changed checksum or host passed. The new tests in policies/test_lint_workflow.py reject each case and accept reordered assignments and trailing comments; the lock digests were checked with sha256sum against the 7 files downloaded from the Ruff 0.16.2 release.",
+  "promoted_to": "policies/test_lint_workflow.py"
+}
