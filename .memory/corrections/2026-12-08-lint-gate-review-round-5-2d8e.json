@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-08",
+  "scope": "Lint gate: mise.toml project settings and tool hooks during CI provisioning",
+  "correction": "Review round 4 found the regex check accepted project mise settings that could change Make execution: hooks, tool hook options and settings env_file. The guard now parses mise.toml with tomllib, requires Python 3.11+ on the runner and locally, allows only [settings] lockfile = true and plain pinned node and Ruff strings, and rejects any other table, tool object or setting. The mise.lock artifact binding is unchanged.",
+  "evidence": "Review round 4 verdict at fcd750f: [hooks], a ruff tool object with postinstall and [settings] env_file passed the regex guard. The new test rejects each case and accepts dotted-key TOML; an isolated partial revert of only assert_mise_toml fails test_mise_toml_rejects_execution_context with AssertionError not raised.",
+  "promoted_to": "policies/test_lint_workflow.py"
+}

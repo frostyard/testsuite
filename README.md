@@ -42,9 +42,10 @@ follow [authoring a testsuite scenario](docs/authoring-scenarios.md).
 ## Develop
 
 ```bash
+eval "$(mise activate bash)"                          # bash; zsh and fish differ
 mise install                                          # the pinned Node and Ruff
 sudo apt-get install python3-behave python3-pytest    # behave 1.2.6, pytest
-make ci                                               # what CI runs
+make ci BASE=origin/main                              # what CI runs, plus corrections
 ```
 
 The full setup, the test suites and the review expectations are in
