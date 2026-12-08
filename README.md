@@ -42,15 +42,11 @@ follow [authoring a testsuite scenario](docs/authoring-scenarios.md).
 ## Develop
 
 ```bash
-sudo apt-get install python3-behave python3-pytest    # behave 1.2.6, pytest
 eval "$(mise activate bash)"                          # bash; zsh and fish differ
 mise install                                          # the pinned Node and Ruff
-make ci BASE=origin/main                              # what CI runs, plus corrections vs BASE
+sudo apt-get install python3-behave python3-pytest    # behave 1.2.6, pytest
+make ci BASE=origin/main                              # what CI runs, plus corrections
 ```
-
-Without `BASE`, `make ci` runs `verify` and `lint`; with it, the corrections
-check compares against that ref. Activate mise (or use `mise exec --`) so the
-pinned Ruff is the one `make lint` finds.
 
 The full setup, the test suites and the review expectations are in
 [CONTRIBUTING.md](CONTRIBUTING.md).
