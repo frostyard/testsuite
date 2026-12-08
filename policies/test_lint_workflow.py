@@ -16,7 +16,9 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
+import tomllib
 import unittest
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -30,6 +32,7 @@ FILES = (MAKEFILE, CI, NIGHTLY, MISE_TOML, MISE_LOCK)
 SHARED_TARGET = "lint"
 RUFF_COMMAND = "ruff check --select E,F"
 RUFF_VERSION = "0.16.2"
+NODE_VERSION = "24.22.2"
 RUFF_BACKEND = "aqua:astral-sh/ruff"
 REQUIRED_JOB = "Repository gate"
 COMPLIANCE_JOB = "Repository compliance"
@@ -566,20 +569,35 @@ def assertion_no_direct_ruff(workflow: str, source: str) -> None:
 def assert_ruff_pin_source(makefile: str) -> None:
     if re.search(r"(?m)^RUFF_PIN\s*:?=.*mise\.toml", makefile) is None:
         raise AssertionError("Makefile must read the Ruff version gate from the mise.toml pin")
-def assert_lockfile_enabled(mise_toml: str) -> None:
-    block = re.search(r"(?ms)^\[settings\]\s*\n(.*?)(?=^\[|\Z)", mise_toml)
-    if block is None or re.search(r"(?m)^lockfile\s*=\s*true\s*(?:#.*)?$", block.group(1)) is None:
-        raise AssertionError("mise.toml must enable the lockfile")
+def assert_supported_python() -> None:
+    if sys.version_info < (3, 11):
+        raise AssertionError("mise.toml parsing needs Python 3.11+ on the runner and locally")
+
+def assert_mise_toml(mise_toml: str) -> str:
+    """Allow only the lockfile setting and plain pinned node and Ruff tools."""
+    assert_supported_python()
+    try:
+        data = tomllib.loads(mise_toml)
+    except tomllib.TOMLDecodeError as error:
+        raise AssertionError(f"mise.toml must be valid TOML: {error}") from error
+    if set(data) != {"settings", "tools"}:
+        raise AssertionError(
+            f"mise.toml must define only settings and tools, found {sorted(data)}"
+        )
+    if data["settings"] != {"lockfile": True}:
+        raise AssertionError("mise.toml must enable the lockfile and nothing else in [settings]")
+    if data["tools"] != {"node": NODE_VERSION, "ruff": RUFF_VERSION}:
+        raise AssertionError(
+            f"mise.toml must pin only plain node {NODE_VERSION} and ruff {RUFF_VERSION}"
+        )
+    return data["tools"]["ruff"]
 def ruff_lock_body(mise_lock: str) -> str:
     entries = re.findall(r"(?ms)^\[\[tools\.ruff\]\](.*?)(?=^\[\[|\Z)", mise_lock)
     if len(entries) != 1:
         raise AssertionError(f"mise.lock must carry exactly 1 ruff entry, found {len(entries)}")
     return entries[0]
 def assert_mise_pin(mise_toml: str, mise_lock: str) -> str:
-    pins = re.findall(r'(?m)^ruff\s*=\s*"([^"]+)"\s*(?:#.*)?$', mise_toml)
-    if pins != [RUFF_VERSION]:
-        raise AssertionError(f"mise.toml must pin ruff {RUFF_VERSION} once, found {pins}")
-    assert_lockfile_enabled(mise_toml)
+    version = assert_mise_toml(mise_toml)
     body = ruff_lock_body(mise_lock)
     if re.search(rf'(?m)^version = "{re.escape(RUFF_VERSION)}"$', body) is None:
         raise AssertionError(f"mise.lock must lock ruff {RUFF_VERSION}")
@@ -609,7 +627,7 @@ def assert_mise_pin(mise_toml: str, mise_lock: str) -> str:
         api = re.search(r'(?m)^url_api = "([^"]+)"$', section)
         if api is None or api.group(1) != f"{RUFF_API}{asset}":
             raise AssertionError(f"mise.lock must use the official asset locator for {platform}")
-    return pins[0]
+    return version
 def evaluate(files: dict[str, str]) -> dict[str, object]:
     makefile, ci, nightly = files[MAKEFILE], files[CI], files[NIGHTLY]
     command = lint_command(makefile)
@@ -1024,6 +1042,30 @@ class LintWorkflowTests(unittest.TestCase):
         self.assertIsNone(step.value("continue-on-error"))
         block = "      - run: |\n          if: false\n        if: true\n"
         self.assertEqual(Step(0, block, 8).value("if"), "true")
+    def test_mise_toml_rejects_execution_context(self) -> None:
+        files = self.files()
+        files[MISE_TOML] += '\n[hooks]\npostinstall = "echo no"\n'
+        self.reject(files, "only settings and tools")
+        files = self.files()
+        files[MISE_TOML] = files[MISE_TOML].replace(
+            'ruff = "0.16.2"',
+            'ruff = { version = "0.16.2", postinstall = "echo no" }',
+            1,
+        )
+        self.reject(files, "plain node")
+        files = self.files()
+        files[MISE_TOML] = files[MISE_TOML].replace(
+            "lockfile = true\n", "lockfile = true\nenv_file = \".env\"\n", 1
+        )
+        self.reject(files, "enable the lockfile")
+        files = self.files()
+        files[MISE_TOML] = (
+            "settings.lockfile = true\n"
+            "tools.node = \"24.22.2\"\n"
+            "tools.ruff = \"0.16.2\"\n"
+        )
+        evaluate(files)
+
     def test_ruff_pin_is_bound_per_platform(self) -> None:
         replacements = (
             ("3d2c355e641ceb5b608a158c603768fcc908c5009c56c6e78da7487da033b92a", "f" * 64, "checksum for linux-x64"),  # noqa: E501
