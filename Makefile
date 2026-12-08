@@ -54,6 +54,7 @@ verify-python:
 	PYTHONPATH=. $(PYTHON) policies/check_feature_discovery.py tests/smoke/features/
 
 lint:
+	@if [ "$(origin RUFF_PIN)" != "file" ]; then echo "FAIL: RUFF_PIN must come from mise.toml, not the $(origin RUFF_PIN)"; exit 1; fi
 	@if [ -z "$(RUFF_PIN)" ]; then echo "FAIL: mise.toml has no ruff pin"; exit 1; fi
 	@if ! command -v ruff >/dev/null 2>&1; then echo "FAIL: make lint requires Ruff $(RUFF_PIN) (mise install)"; exit 1; fi
 	@if [ "$$(ruff --version 2>/dev/null)" != "ruff $(RUFF_PIN)" ]; then echo "FAIL: make lint requires Ruff $(RUFF_PIN), found $$(ruff --version 2>/dev/null || echo missing); run mise install and put its shims first on PATH"; exit 1; fi
