@@ -4,10 +4,13 @@
 run the single ``make lint`` target, which holds the one
 ``ruff check --select E,F`` invocation and takes Ruff from the
 ``mise.toml``/``mise.lock`` pin.
-The guard reads a small fail-closed subset of YAML: plain or quoted mapping
-keys, block mappings, block scalars and step lists. Explicit or otherwise
-ambiguous keys are rejected, not guessed. It also binds every supported Ruff
-platform to the exact official URL, API asset and sha256 digest.
+The guard reads a deliberately small YAML subset: plain or quoted mapping
+keys, block mappings, block scalars and step lists. It validates workflow,
+job and step own-level keys, rejects defaults, explicit, tagged and anchored
+keys, custom shells and working directories, and allows only the known
+checkout, pinned mise and prerequisite commands before the gate. It also
+binds every supported Ruff platform to the exact official URL, API asset and
+sha256 digest.
 """
 import os
 import re
@@ -33,6 +36,19 @@ COMPLIANCE_JOB = "Repository compliance"
 RUFF_INVOCATION = re.compile(r"^@?ruff\s+")
 CI_PREFIX = re.compile(r"^make\s+ci(?:\s|$)")
 NIGHTLY_PREFIX = re.compile(r"^make\s+lint(?:\s|$)")
+CHECKOUT_USES = re.compile(r"^actions/checkout@[0-9a-fA-F]{40}$")
+MISE_USES = re.compile(r"^jdx/mise-action@[0-9a-fA-F]{40}$")
+CHECKOUT_WITH = {"persist-credentials", "fetch-depth"}
+MISE_WITH = {"install", "install_args", "cache"}
+CI_PRIOR_RUNS = (
+    "sudo apt-get update -qq\n"
+    "sudo apt-get install -y -qq --no-install-recommends python3-behave python3-pytest",
+)
+NIGHTLY_PRIOR_RUNS = (
+    "python3 -m unittest discover -s policies -p 'test_*.py'",
+    "python3 policies/check_repository.py",
+)
+CONTEXT_MARKERS = ("GITHUB_ENV", "GITHUB_PATH", "GITHUB_OUTPUT", "BASH_ENV")
 BASE_ENV = re.compile(
     r"^\$\{\{\s*github\.event\.pull_request\.base\.sha\s*\|\|\s*''\s*\}\}$"
 )
@@ -166,7 +182,8 @@ def scalar_key(lines: list[str], key: str, indent: int) -> str | None:
         return unquote(item[3])
     return None
 def assert_mapping_keys(lines: list[str], indent: int, source: str) -> None:
-    """Reject ambiguous keys and repeated keys at one mapping level."""
+    """Reject ambiguous, tagged, anchored or repeated keys at one mapping level."""
+    seen = set()
     for line in lines:
         if not line.strip() or line.lstrip().startswith("#"):
             continue
@@ -176,6 +193,29 @@ def assert_mapping_keys(lines: list[str], indent: int, source: str) -> None:
         item = mapping(line)
         if item is None:
             raise AssertionError(f"{source} has an unsupported or ambiguous key: {line.strip()!r}")
+        if item[2] in seen:
+            raise AssertionError(f"{source} repeats the key {item[2]!r}")
+        seen.add(item[2])
+
+def own_keys(lines: list[str], indent: int) -> list[tuple[str, str]]:
+    """Return the keys and values at one mapping level, in source order."""
+    return [
+        (item[2], item[3])
+        for line in lines
+        if (item := mapping(line)) is not None and item[0] == indent
+    ]
+
+def assert_no_defaults(lines: list[str], indent: int, source: str) -> None:
+    if any(key == "defaults" for key, _ in own_keys(lines, indent)):
+        raise AssertionError(f"{source} must not define defaults")
+
+def assert_no_project_env(mise_toml: str) -> None:
+    if re.search(r"(?m)^\s*[\"']?env[\"']?\s*=", mise_toml):
+        raise AssertionError("mise.toml must not export project env into the gate")
+    for header in re.findall(r"(?m)^\s*\[\[?([^\]]+)\]\]?\s*(?:#.*)?$", mise_toml):
+        name = header.strip().strip("\"'")
+        if name == "env" or name.startswith("env."):
+            raise AssertionError("mise.toml must not export project env into the gate")
 @dataclass(frozen=True)
 class Step:
     index: int
@@ -183,11 +223,12 @@ class Step:
     key_indent: int
     @property
     def uses(self) -> str | None:
-        match = re.search(r"(?m)^\s*(?:- )?uses:\s*(\S+)", self.text)
-        return match.group(1) if match else None
+        return scalar_key(self.text.splitlines(), "uses", self.key_indent)
     @property
     def run(self) -> str:
-        return step_run(self.text)
+        return scalar_key(self.text.splitlines(), "run", self.key_indent) or ""
+    def keys(self) -> list[tuple[str, str]]:
+        return own_keys(self.text.splitlines(), self.key_indent)
     def value(self, key: str, indent: int | None = None) -> str | None:
         target = self.key_indent if indent is None else indent
         return scalar_key(self.text.splitlines(), key, target)
@@ -222,23 +263,10 @@ class Job:
                     names.append(unquote(entry.group(1)))
             return names
         return []
-def step_run(step: str) -> str:
-    lines = step.splitlines()
-    for index, line in enumerate(lines):
-        match = re.match(r"^(\s*)(?:- )?run:\s*(.*)$", line)
-        if match is None:
-            continue
-        raw = strip_comment(match.group(2)).strip()
-        if raw in BLOCKS:
-            prefix = re.match(r"^-\s+", line.strip())
-            base = len(match.group(1)) + (prefix.end() if prefix else 0)
-            return block_after(lines, index, base)
-        return unquote(raw)
-    return ""
 def build_step(index: int, lines: list[str]) -> Step:
-    nested = [item[0] for line in lines if (item := mapping(line)) is not None]
+    item = mapping(lines[0])
     actual = indent_of(lines[0])
-    return Step(index, "\n".join(lines), min(nested) if nested else actual + 2)
+    return Step(index, "\n".join(lines), item[0] if item is not None else actual + 2)
 def build_job(key: str, lines: list[str]) -> Job:
     job_indent = indent_of(lines[0])
     nested = [item[0] for line in lines[1:] if (item := mapping(line)) is not None]
@@ -428,8 +456,88 @@ def assert_job_cannot_skip(job: Job, source: str) -> None:
             f"the {job.name} job in {source} must not depend on other jobs through needs"
         )
 def assert_job_shell(job: Job, source: str) -> None:
-    if job.header("shell") is not None and unquote(job.header("shell")) != "bash":
+    shell = job.header("shell")
+    if shell is not None and unquote(shell) != "bash":
         raise AssertionError(f"{source} must not set a custom shell on the {job.name} job")
+    if job.header("working-directory") is not None:
+        raise AssertionError(f"{source} must not set a working directory on the {job.name} job")
+def action_inputs(step: Step, source: str) -> dict[str, str]:
+    """Read a plain block with mapping; reject flow or block forms."""
+    assert_mapping_keys(step.text.splitlines(), step.key_indent, source)
+    keys = step.keys()
+    unknown = {name for name, _ in keys} - {"name", "uses", "with"}
+    if unknown:
+        raise AssertionError(
+            f"{source} must not set {sorted(unknown)} on an action before the gate"
+        )
+    with_values = [value for name, value in keys if name == "with"]
+    if not with_values:
+        return {}
+    if with_values[0]:
+        raise AssertionError(f"{source} must use a plain block with mapping")
+    child = step.key_indent + 2
+    assert_mapping_keys(step.text.splitlines(), child, source)
+    return dict(own_keys(step.text.splitlines(), child))
+
+def assert_prior_action(step: Step, source: str, allowed: set[str]) -> dict[str, str]:
+    inputs = action_inputs(step, source)
+    unknown = set(inputs) - allowed
+    if unknown:
+        raise AssertionError(
+            f"{source} has an unexpected action input before the gate: {sorted(unknown)}"
+        )
+    return inputs
+
+def assert_pre_gate_steps(
+    job: Job, gate_index: int, source: str, expected_runs: tuple[str, ...]
+) -> None:
+    """Allow only the known checkout, pinned mise and legitimate run commands."""
+    for step in job.steps[:gate_index]:
+        assert_mapping_keys(step.text.splitlines(), step.key_indent, source)
+        names = [name for name, _ in step.keys()]
+        if len(names) != len(set(names)):
+            raise AssertionError(f"{source} repeats a key on a step before the gate")
+        if "env" in names:
+            raise AssertionError(f"{source} must not set env on a step before the gate")
+        if "shell" in names or "working-directory" in names:
+            raise AssertionError(
+                f"{source} must not set shell or working-directory before the gate"
+            )
+        if "uses" in names:
+            if "run" in names:
+                raise AssertionError(f"{source} must not combine run and uses before the gate")
+            uses = step.uses or ""
+            if CHECKOUT_USES.fullmatch(uses):
+                inputs = assert_prior_action(step, source, CHECKOUT_WITH)
+                if unquote(inputs.get("persist-credentials", "")) != "false":
+                    raise AssertionError(f"{source} checkout must not persist credentials")
+                if "fetch-depth" in inputs and unquote(inputs["fetch-depth"]) != "0":
+                    raise AssertionError(f"{source} checkout must fetch the full history only")
+            elif MISE_USES.fullmatch(uses):
+                inputs = assert_prior_action(step, source, MISE_WITH)
+                if unquote(inputs.get("install", "")) != "true":
+                    raise AssertionError(f"{source} mise-action must install the pinned tools")
+                args = unquote(inputs.get("install_args", "")).split()
+                if "ruff" not in args or set(args) - {"node", "ruff"}:
+                    raise AssertionError(f"{source} mise-action must install only node and ruff")
+                if "cache" in inputs and unquote(inputs["cache"]) != "true":
+                    raise AssertionError(f"{source} mise-action cache must be true")
+            else:
+                raise AssertionError(f"{source} has an unexpected action before the gate: {uses!r}")
+        elif "run" in names:
+            unknown = set(names) - {"name", "run"}
+            if unknown:
+                raise AssertionError(
+                    f"{source} has an unexpected field before the gate: {sorted(unknown)}"
+                )
+            run = step.run
+            if any(marker in run for marker in CONTEXT_MARKERS):
+                raise AssertionError(f"{source} must not modify the gate execution context")
+            if run not in expected_runs:
+                raise AssertionError(f"{source} has an unexpected command before the gate: {run!r}")
+        else:
+            raise AssertionError(f"{source} has an unsupported step before the gate")
+
 def assertion_mise_step(job: Job, source: str, command: str) -> int:
     steps = [step for step in job.steps if (step.uses or "").startswith("jdx/mise-action")]
     if len(steps) != 1:
@@ -509,15 +617,20 @@ def evaluate(files: dict[str, str]) -> dict[str, object]:
     assert_ruff_pin_source(makefile)
     if SHARED_TARGET not in make_dependencies(makefile, "ci"):
         raise AssertionError(f"the Makefile ci target must depend on {SHARED_TARGET}")
-    for text, source in ((ci, CI), (nightly, NIGHTLY)):
-        if env_mapping(text.splitlines(), 0, source):
+    assert_no_project_env(files[MISE_TOML])
+    for workflow, source in ((ci, CI), (nightly, NIGHTLY)):
+        assert_mapping_keys(workflow.splitlines(), 0, source)
+        assert_no_defaults(workflow.splitlines(), 0, source)
+        if env_mapping(workflow.splitlines(), 0, source):
             raise AssertionError(f"{source} must not define workflow env")
-        if re.search(r"(?m)^defaults:\s*(?:#.*)?$", text):
-            raise AssertionError(f"{source} must not define defaults")
+        for job in parse_workflow(workflow):
+            assert_mapping_keys(job.text.splitlines(), job.key_indent, source)
+            assert_no_defaults(job.text.splitlines(), job.key_indent, source)
     ci_job = named_job(ci, REQUIRED_JOB, CI)
     nightly_job = named_job(nightly, COMPLIANCE_JOB, NIGHTLY)
     for job, source in ((ci_job, CI), (nightly_job, NIGHTLY)):
         assert_job_cannot_skip(job, source)
+        assert_job_shell(job, source)
         assertion_no_direct_ruff(ci if source == CI else nightly, source)
         if env_mapping(job.text.splitlines(), job.key_indent, source):
             raise AssertionError(f"{source} must not define env on the {job.name} job")
@@ -540,6 +653,8 @@ def evaluate(files: dict[str, str]) -> dict[str, object]:
         raise AssertionError(f"{CI} must install the pinned tools before `make ci`")
     if mise_nightly > nightly_step.index:
         raise AssertionError(f"{NIGHTLY} must install the pinned tools before `make lint`")
+    assert_pre_gate_steps(ci_job, ci_step.index, CI, CI_PRIOR_RUNS)
+    assert_pre_gate_steps(nightly_job, nightly_step.index, NIGHTLY, NIGHTLY_PRIOR_RUNS)
     return {
         "command": command,
         "version": assert_mise_pin(files[MISE_TOML], files[MISE_LOCK]),
@@ -649,6 +764,199 @@ class LintWorkflowTests(unittest.TestCase):
                 files = self.files()
                 files[CI] = files[CI] + key
                 self.reject(files, "Repository gate")
+    def test_own_level_keys_fail_closed(self) -> None:
+        for path, old, new in (
+            (CI, "name: CI", '"name": CI'),
+            (CI, "    name: Repository gate", '    "name": Repository gate'),
+            (NIGHTLY, "name: Nightly compliance", '"name": Nightly compliance'),
+            (NIGHTLY, "    name: Repository compliance", '    "name": Repository compliance'),
+        ):
+            files = self.files()
+            files[path] = files[path].replace(old, new, 1)
+            evaluate(files)
+        files = self.files()
+        files[CI] = files[CI].replace(
+            self.CI_RUN, '      - "run": make ci PYTHON=/usr/bin/python3 BASE="$BASE"', 1
+        )
+        evaluate(files)
+        files = self.files()
+        files[CI] = files[CI].replace(
+            "      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0",
+            '      - uses: "jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78" # v5.3.0',
+            1,
+        )
+        evaluate(files)
+        cases = (
+            (CI, "name: CI", "? name\n: CI", "ambiguous"),
+            (CI, "    name: Repository gate", "    !!str name: Repository gate", "ambiguous"),
+            (
+                NIGHTLY,
+                "    name: Repository compliance",
+                "    &job name: Repository compliance",
+                "ambiguous",
+            ),
+            (NIGHTLY, "name: Nightly compliance", "!!map\nname: Nightly compliance", "ambiguous"),
+        )
+        for path, old, new, pattern in cases:
+            files = self.files()
+            files[path] = files[path].replace(old, new, 1)
+            self.reject(files, pattern)
+
+    def test_step_run_stays_at_the_step_indent(self) -> None:
+        for command in ('make ci PYTHON=/usr/bin/python3 BASE="$BASE"', "make lint"):
+            nested = (
+                "      - name: gate\n"
+                "        env:\n"
+                "          VALUE: |\n"
+                "            run: make ci\n"
+                f"        run: {command}\n"
+            )
+            self.assertEqual(Step(0, nested, 8).run, command)
+        only_run = build_step(0, ["      - run: |", "          run: make ci"])
+        self.assertEqual(only_run.key_indent, 8)
+        self.assertEqual(only_run.run, "run: make ci")
+        files = self.files()
+        files[NIGHTLY] = files[NIGHTLY].replace(
+            self.NIGHTLY_RUN, "        run: |\n          make lint", 1
+        )
+        evaluate(files)
+        files = self.files()
+        files[CI] = files[CI].replace(
+            self.CI_RUN,
+            '      - run: |\n          run: make ci PYTHON=/usr/bin/python3 BASE="$BASE"',
+            1,
+        )
+        self.reject(files, "must run `make ci`")
+
+    def test_workflow_and_job_defaults_are_rejected(self) -> None:
+        cases = (
+            (
+                CI,
+                "jobs:\n",
+                "defaults:\n  run:\n    shell: bash\njobs:\n",
+                "must not define defaults",
+            ),
+            (
+                NIGHTLY,
+                "jobs:\n",
+                '"defaults": {run: {shell: zsh}}\njobs:\n',
+                "must not define defaults",
+            ),
+            (
+                CI,
+                "    name: Repository gate\n",
+                "    name: Repository gate\n    defaults:\n      run:\n        shell: bash\n",
+                "must not define defaults",
+            ),
+            (
+                NIGHTLY,
+                "    name: Repository compliance\n",
+                '    name: Repository compliance\n    "defaults": {run: {working-directory: x}}\n',
+                "must not define defaults",
+            ),
+        )
+        for path, old, new, pattern in cases:
+            files = self.files()
+            files[path] = files[path].replace(old, new, 1)
+            self.reject(files, pattern)
+
+    def test_gate_shell_forms_are_rejected(self) -> None:
+        cases = (
+            ("        shell: zsh\n", "must not use a custom shell"),
+            ('        "shell": zsh\n', "must not use a custom shell"),
+            ("        shell: {zsh: true}\n", "must not use a custom shell"),
+            ("        shell: |\n          zsh\n", "must not use a custom shell"),
+            ("        working-directory: sub\n", "must not change"),
+            ('        "working-directory": sub\n', "must not change"),
+            ("        working-directory: {path: sub}\n", "must not change"),
+        )
+        for suffix, pattern in cases:
+            files = self.files()
+            files[CI] = files[CI].replace(self.CI_RUN, self.CI_RUN + "\n" + suffix, 1)
+            self.reject(files, pattern)
+        files = self.files()
+        files[NIGHTLY] = files[NIGHTLY].replace(
+            self.NIGHTLY_RUN, self.NIGHTLY_RUN + '\n        "shell": zsh', 1
+        )
+        self.reject(files, "must not use a custom shell")
+        files = self.files()
+        files[NIGHTLY] = files[NIGHTLY].replace(
+            self.NIGHTLY_RUN, self.NIGHTLY_RUN + "\n        shell: |\n          zsh", 1
+        )
+        self.reject(files, "must not use a custom shell")
+        files = self.files()
+        files[NIGHTLY] = files[NIGHTLY].replace(
+            "    name: Repository compliance\n",
+            "    name: Repository compliance\n    working-directory: sub\n",
+            1,
+        )
+        self.reject(files, "must not set a working directory")
+        for suffix, pattern in (
+            ("    shell: zsh\n", "must not set a custom shell"),
+            ("    working-directory: sub\n", "must not set a working directory"),
+        ):
+            files = self.files()
+            files[CI] = files[CI].replace(
+                "    name: Repository gate\n", "    name: Repository gate\n" + suffix, 1
+            )
+            self.reject(files, pattern)
+
+    def test_step_cannot_tolerate_failure(self) -> None:
+        for path, anchor in ((CI, self.CI_RUN), (NIGHTLY, self.NIGHTLY_RUN)):
+            files = self.files()
+            files[path] = files[path].replace(
+                anchor, anchor + "\n        continue-on-error: true", 1
+            )
+            self.reject(files, "must not tolerate")
+
+    def test_provisioning_in_the_wrong_job_is_rejected(self) -> None:
+        mise = (
+            "      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0\n"
+            "        with:\n"
+            "          install: true\n"
+            "          install_args: node ruff\n"
+            "          cache: true\n"
+        )
+        files = self.files()
+        self.assertIn(mise, files[CI])
+        files[CI] = files[CI].replace(mise, "", 1)
+        files[CI] += "\n  prepare:\n    runs-on: ubuntu-latest\n    steps:\n" + mise
+        self.reject(files, "must provision")
+
+    def test_prior_context_is_restricted(self) -> None:
+        cases = (
+            ("mise-env", "          cache: true\n", "          cache: true\n        env:\n          MISE_X: 1\n", "must not set env"),  # noqa: E501
+            ("mise-tool", "          install_args: node ruff\n", "          install_args: node ruff evil\n", "only node and ruff"),  # noqa: E501
+            ("mise-input", "          install_args: node ruff\n", "          install_args: node ruff\n          tool_versions: latest\n", "unexpected action input"),  # noqa: E501
+            ("checkout-input", "          persist-credentials: false\n", "          persist-credentials: false\n          ref: main\n", "unexpected action input"),  # noqa: E501
+            ("checkout-persist", "          persist-credentials: false\n", "          persist-credentials: true\n", "must not persist credentials"),  # noqa: E501
+            ("prior-action", "      - uses: actions/checkout@", "      - uses: actions/cache@0123456789abcdef0123456789abcdef01234567\n      - uses: actions/checkout@", "unexpected action"),  # noqa: E501
+            ("prior-command", "      - uses: actions/checkout@", "      - run: echo hi\n      - uses: actions/checkout@", "unexpected command"),  # noqa: E501
+            ("prior-shell", "      - name: Install test dependencies\n        run: |\n", "      - name: Install test dependencies\n        shell: bash\n        run: |\n", "must not set shell"),  # noqa: E501
+            ("prior-path", "      - uses: actions/checkout@", '      - run: echo x >> "$GITHUB_PATH"\n      - uses: actions/checkout@', "must not modify"),  # noqa: E501
+        )
+        for name, old, new, pattern in cases:
+            with self.subTest(case=name):
+                files = self.files()
+                files[CI] = files[CI].replace(old, new, 1)
+                self.reject(files, pattern)
+        files = self.files()
+        files[MISE_TOML] += '\n[env]\nMAKEFLAGS = "-n"\n'
+        self.reject(files, "must not export project env")
+        files = self.files()
+        files[MISE_TOML] = files[MISE_TOML].replace(
+            "[settings]\n", 'env = { MAKEFLAGS = "-n" }\n[settings]\n', 1
+        )
+        self.reject(files, "must not export project env")
+        files = self.files()
+        files[NIGHTLY] = files[NIGHTLY].replace(
+            "      - name: Lint Python\n",
+            "      - uses: actions/cache@0123456789abcdef0123456789abcdef01234567\n"
+            "      - name: Lint Python\n",
+            1,
+        )
+        self.reject(files, "unexpected action")
+
     def test_env_is_a_narrow_allowlist(self) -> None:
         base = "          BASE: ${{ github.event.pull_request.base.sha || '' }}"
         cases = (

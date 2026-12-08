@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-08",
+  "scope": "Lint gate: own-level YAML keys, defaults, step run binding and the pre-gate execution context",
+  "correction": "Review round 3 on d0e07d3 found Step.run could still bind to a nested block-scalar line, workflow and job defaults were only matched by a bare-key regex, explicit or tagged keys outside step mappings were not validated, and the gate context could be changed by mise project env or unexpected pre-gate actions and commands. The guard now uses the step's own key indent for run, validates top-level, job and step own-level keys, rejects any defaults, rejects mise [env] plus env, shell or working-directory on prior steps, and allows only pinned checkout, pinned mise with node and ruff inputs, and the known prerequisite commands before the gate.",
+  "evidence": "Review round 3 verdict at d0e07d3: nested run-like block-scalar lines, quoted/tagged/explicit own-level keys, workflow and job defaults, mise project env, extra mise inputs, unexpected prior actions and commands, and step continue-on-error passed the previous guard. The new tests reject each case; mutation runs with the step-run binding, continue-on-error, defaults and provisioning rules removed fail the targeted tests.",
+  "promoted_to": "policies/test_lint_workflow.py"
+}
