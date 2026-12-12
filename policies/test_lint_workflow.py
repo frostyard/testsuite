@@ -18,16 +18,21 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import tomllib
 import unittest
 from dataclasses import dataclass, field
 from pathlib import Path
+from unittest import mock
+try:  # `unittest discover -s policies` imports this file from the policies dir.
+    import mise_pins
+except ModuleNotFoundError:  # `python3 -m unittest policies.test_lint_workflow`.
+    from policies import mise_pins
 ROOT = Path(__file__).resolve().parents[1]
 MAKEFILE = "Makefile"
 CI = ".github/workflows/ci.yml"
 NIGHTLY = ".github/workflows/nightly-compliance.yml"
 MISE_TOML = "mise.toml"
 MISE_LOCK = "mise.lock"
+PIN_READER = "policies/mise_pins.py"
 FILES = (MAKEFILE, CI, NIGHTLY, MISE_TOML, MISE_LOCK)
 SHARED_TARGET = "lint"
 RUFF_COMMAND = "ruff check --select E,F"
@@ -567,30 +572,37 @@ def assertion_no_direct_ruff(workflow: str, source: str) -> None:
                         f"{source} must run Ruff through make, found {line.strip()!r}"
                     )
 def assert_ruff_pin_source(makefile: str) -> None:
-    if re.search(r"(?m)^RUFF_PIN\s*:?=.*mise\.toml", makefile) is None:
+    """The Make pin lookup must be the shared TOML reader, not a line rule."""
+    match = re.search(r"(?m)^RUFF_PIN\s*:?=(.*)$", makefile)
+    if match is None or "mise.toml" not in match.group(1):
         raise AssertionError("Makefile must read the Ruff version gate from the mise.toml pin")
+    if PIN_READER not in match.group(1):
+        raise AssertionError(
+            f"Makefile must read the Ruff pin through the shared TOML "
+            f"interpretation in {PIN_READER}"
+        )
 def assert_supported_python() -> None:
-    if sys.version_info < (3, 11):
-        raise AssertionError("mise.toml parsing needs Python 3.11+ on the runner and locally")
-
+    """The retained floor diagnostic, which must run before tomllib is imported."""
+    try:
+        mise_pins.assert_supported_python()
+    except mise_pins.PinError as error:
+        raise AssertionError(str(error)) from error
 def assert_mise_toml(mise_toml: str) -> str:
-    """Allow only the lockfile setting and plain pinned node and Ruff tools."""
+    """Allow only the documented pin file: the lockfile setting and plain tools.
+
+    ``policies/mise_pins.py`` owns the documented spelling and ``make lint``
+    runs it too; this guard adds the pinned versions this repository requires.
+    """
     assert_supported_python()
     try:
-        data = tomllib.loads(mise_toml)
-    except tomllib.TOMLDecodeError as error:
-        raise AssertionError(f"mise.toml must be valid TOML: {error}") from error
-    if set(data) != {"settings", "tools"}:
-        raise AssertionError(
-            f"mise.toml must define only settings and tools, found {sorted(data)}"
-        )
-    if data["settings"] != {"lockfile": True}:
-        raise AssertionError("mise.toml must enable the lockfile and nothing else in [settings]")
-    if data["tools"] != {"node": NODE_VERSION, "ruff": RUFF_VERSION}:
+        pins = mise_pins.tool_pins(mise_toml)
+    except mise_pins.PinError as error:
+        raise AssertionError(str(error)) from error
+    if pins != {"node": NODE_VERSION, "ruff": RUFF_VERSION}:
         raise AssertionError(
             f"mise.toml must pin only plain node {NODE_VERSION} and ruff {RUFF_VERSION}"
         )
-    return data["tools"]["ruff"]
+    return pins["ruff"]
 def ruff_lock_body(mise_lock: str) -> str:
     entries = re.findall(r"(?ms)^\[\[tools\.ruff\]\](.*?)(?=^\[\[|\Z)", mise_lock)
     if len(entries) != 1:
@@ -1055,6 +1067,13 @@ class LintWorkflowTests(unittest.TestCase):
         self.reject(files, "plain node")
         files = self.files()
         files[MISE_TOML] = files[MISE_TOML].replace(
+            'node = "24.22.2"',
+            'node = { version = "24.22.2", postinstall = "echo no" }',
+            1,
+        )
+        self.reject(files, "plain node")
+        files = self.files()
+        files[MISE_TOML] = files[MISE_TOML].replace(
             "lockfile = true\n", "lockfile = true\nenv_file = \".env\"\n", 1
         )
         self.reject(files, "enable the lockfile")
@@ -1065,6 +1084,196 @@ class LintWorkflowTests(unittest.TestCase):
             "tools.ruff = \"0.16.2\"\n"
         )
         evaluate(files)
+
+    PIN_SPELLINGS = {
+        "stock-table": None,
+        "dotted-keys": (
+            "settings.lockfile = true\n"
+            'tools.node = "24.22.2"\n'
+            'tools.ruff = "0.16.2"\n'
+        ),
+        "quoted-keys": (
+            "[settings]\n"
+            "lockfile = true\n"
+            "\n"
+            "[tools]\n"
+            "'node' = '24.22.2'\n"
+            '"ruff" = "0.16.2"\n'
+        ),
+        "inline-tables": (
+            "settings = { lockfile = true }\n"
+            'tools = { node = "24.22.2", ruff = "0.16.2" }\n'
+        ),
+    }
+
+    def test_pin_spellings_agree_at_both_entry_points(self) -> None:
+        """make lint and the policy accept the same documented TOML spellings."""
+        for spelling, mise_toml in self.PIN_SPELLINGS.items():
+            with self.subTest(spelling=spelling):
+                files = self.files()
+                if mise_toml is not None:
+                    files[MISE_TOML] = mise_toml
+                self.assertEqual(evaluate(files)["version"], RUFF_VERSION)
+                completed, calls = self.run_make_lint("exact", mise_toml=mise_toml)
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                self.assertEqual(calls, ["--version", "check --select E,F"])
+
+    REJECTED_PIN_FORMS = (
+        (
+            "ruff-tool-table",
+            '[settings]\nlockfile = true\n\n[tools]\nnode = "24.22.2"\n'
+            'ruff = { version = "0.16.2" }\n',
+            "plain node",
+            [],
+            "FAIL: mise.toml must pin only plain node and ruff strings",
+        ),
+        (
+            "node-tool-table",
+            '[settings]\nlockfile = true\n\n[tools]\nnode = { version = "24.22.2" }\n'
+            'ruff = "0.16.2"\n',
+            "plain node",
+            [],
+            "found node as a table",
+        ),
+        (
+            "ruff-array-of-tables",
+            '[settings]\nlockfile = true\n\n[tools]\nnode = "24.22.2"\n\n'
+            '[[tools.ruff]]\nversion = "0.16.2"\n',
+            "plain node",
+            [],
+            "found ruff as an array",
+        ),
+        (
+            "ruff-array",
+            '[settings]\nlockfile = true\n\n[tools]\nnode = "24.22.2"\n'
+            'ruff = ["0.16.2"]\n',
+            "plain node",
+            [],
+            "found ruff as an array",
+        ),
+        (
+            "extra-tool",
+            '[settings]\nlockfile = true\n\n[tools]\nnode = "24.22.2"\n'
+            'ruff = "0.16.2"\npython = "3.12"\n',
+            "the tools table holds",
+            [],
+            "the tools table holds ['node', 'python', 'ruff']",
+        ),
+        (
+            "settings-integer-lockfile",
+            '[settings]\nlockfile = 1\n\n[tools]\nnode = "24.22.2"\nruff = "0.16.2"\n',
+            "enable the lockfile",
+            [],
+            "FAIL: mise.toml must enable the lockfile",
+        ),
+        (
+            "settings-float-lockfile",
+            '[settings]\nlockfile = 1.0\n\n[tools]\nnode = "24.22.2"\nruff = "0.16.2"\n',
+            "enable the lockfile",
+            [],
+            "FAIL: mise.toml must enable the lockfile",
+        ),
+        (
+            "pin-outside-tools",
+            'settings.lockfile = true\nruff = "0.16.2"\ntools.node = "24.22.2"\n',
+            "only settings and tools",
+            [],
+            "FAIL: mise.toml must define only settings and tools",
+        ),
+        (
+            "wrong-version",
+            '[settings]\nlockfile = true\n\n[tools]\nnode = "24.22.2"\nruff = "0.0.0"\n',
+            "plain node 24.22.2 and ruff 0.16.2",
+            ["--version", "--version"],
+            "requires Ruff 0.0.0",
+        ),
+        (
+            "ruff-trailing-lf",
+            '[settings]\nlockfile = true\n\n[tools]\nnode = "24.22.2"\nruff = "0.16.2\\n"\n',
+            "must pin an exact version",
+            [],
+            "must pin an exact version",
+        ),
+        (
+            "node-trailing-lf",
+            '[settings]\nlockfile = true\n\n[tools]\nnode = "24.22.2\\n"\nruff = "0.16.2"\n',
+            "must pin an exact version",
+            [],
+            "must pin an exact version",
+        ),
+    )
+
+    def test_unsupported_pin_forms_are_rejected_at_both_entry_points(self) -> None:
+        """A form the policy rejects is fail-closed in make lint too."""
+        for name, mise_toml, pattern, calls, message in self.REJECTED_PIN_FORMS:
+            with self.subTest(form=name):
+                files = self.files()
+                files[MISE_TOML] = mise_toml
+                self.reject(files, pattern)
+                completed, invoked = self.run_make_lint("exact", mise_toml=mise_toml)
+                output = completed.stdout + completed.stderr
+                self.assertNotEqual(completed.returncode, 0, output)
+                self.assertIn(message, output)
+                self.assertEqual(invoked, calls)
+                self.assertNotIn("check --select E,F", output)
+
+    def test_reader_requires_boolean_lockfile(self) -> None:
+        """lockfile must be the TOML boolean true, never 1 or 1.0."""
+        tools = '[tools]\nnode = "24.22.2"\nruff = "0.16.2"\n'
+        for value, described in (("1", "int 1"), ("1.0", "float 1.0")):
+            with self.subTest(value=value):
+                with self.assertRaises(mise_pins.PinError) as caught:
+                    mise_pins.tool_pins(f"[settings]\nlockfile = {value}\n\n" + tools)
+                message = str(caught.exception)
+                self.assertIn("boolean true", message)
+                self.assertIn(described, message)
+        self.assertEqual(
+            mise_pins.tool_pins("[settings]\nlockfile = true\n\n" + tools),
+            {"node": "24.22.2", "ruff": "0.16.2"},
+        )
+
+    def test_reader_rejects_inexact_versions(self) -> None:
+        """A pin that is not an exact version is no pin at either entry point."""
+        cases = (
+            ('ruff = "0.16.2\\n"', "trailing line break"),
+            ('ruff = " 0.16.2"', "leading space"),
+            ('ruff = "0.16.2 "', "trailing space"),
+            ('ruff = "0.16.2\\t"', "tab"),
+            ('ruff = "latest"', "floating alias"),
+            ('ruff = "0.16.2\\"; : \\""', "shell syntax"),
+            ('ruff = "$(touch pwned)"', "make function"),
+        )
+        for line, description in cases:
+            with self.subTest(case=description):
+                text = f'[settings]\nlockfile = true\n\n[tools]\nnode = "24.22.2"\n{line}\n'
+                with self.assertRaisesRegex(mise_pins.PinError, "exact version"):
+                    mise_pins.tool_pins(text)
+        for value in ("0.16.2", "24.22.2", "0.16.2-rc1", "0.16.2+build.1"):
+            with self.subTest(accepted=value):
+                text = '[settings]\nlockfile = true\n\n[tools]\nnode = "24.22.2"\n'
+                pins = mise_pins.tool_pins(text + f'ruff = "{value}"\n')
+                self.assertEqual(pins["ruff"], value)
+
+    def test_pin_text_is_never_shell_source(self) -> None:
+        """Decoded TOML text cannot reach the shell as source in make lint."""
+        payload = 'ruff = "0.16.2\\"; echo pwned >> \\"$RUFF_MARKER\\"; : \\""\n'
+        mise_toml = '[settings]\nlockfile = true\n\n[tools]\nnode = "24.22.2"\n' + payload
+        files = self.files()
+        files[MISE_TOML] = mise_toml
+        self.reject(files, "must pin an exact version")
+        completed, calls = self.run_make_lint("exact", mise_toml=mise_toml)
+        output = completed.stdout + completed.stderr
+        self.assertNotEqual(completed.returncode, 0, output)
+        self.assertIn("must pin an exact version", output)
+        self.assertEqual(calls, [], "make lint must stop before it runs Ruff")
+
+    def test_floor_diagnostic_runs_before_tomllib(self) -> None:
+        """An unsupported interpreter gets the floor message, not an ImportError."""
+        with mock.patch.object(mise_pins.sys, "version_info", (3, 10, 0, "final", 0)):
+            with mock.patch.dict(sys.modules, {"tomllib": None}):
+                with self.assertRaises(mise_pins.PinError) as caught:
+                    mise_pins.tool_pins(read(MISE_TOML))
+        self.assertEqual(str(caught.exception), mise_pins.FLOOR_DIAGNOSTIC)
 
     def test_ruff_pin_is_bound_per_platform(self) -> None:
         replacements = (
@@ -1099,6 +1308,7 @@ class LintWorkflowTests(unittest.TestCase):
             (MAKEFILE, "\truff check --select E,F", "\truff check --select E", "must run exactly"),
             (MAKEFILE, "ci: verify lint", "ci: verify", "must depend on"),
             (MAKEFILE, None, "\nother-lint:\n\truff check --select E,F\n", "define the Ruff check once"),  # noqa: E501
+            (MAKEFILE, "policies/mise_pins.py mise.toml", "sed -n 's/^ruff.*//p' mise.toml", "must read the Ruff pin through"),  # noqa: E501
             (CI, "      - uses: actions/checkout@", "      - run: ruff check --select E,F\n      - uses: actions/checkout@", "must run Ruff"),  # noqa: E501
         ):
             files = self.files()
@@ -1131,11 +1341,16 @@ case "$1:${RUFF_MODE}" in
 esac
 exit 0
 """
-    def run_make_lint(self, mode: str, extra: tuple[str, ...] = ()):
+    def run_make_lint(self, mode: str, extra: tuple[str, ...] = (), mise_toml: str | None = None):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             for name in (MAKEFILE, MISE_TOML):
                 shutil.copy(ROOT / name, root / name)
+            if mise_toml is not None:
+                (root / MISE_TOML).write_text(mise_toml, encoding="utf-8")
+            # The Makefile reads the pin through this shared reader.
+            (root / "policies").mkdir()
+            shutil.copy(ROOT / PIN_READER, root / PIN_READER)
             (root / "bin").mkdir()
             ruff = root / "bin" / "ruff"
             ruff.write_text(self.RUFF_SCRIPT, encoding="utf-8")
