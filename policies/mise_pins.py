@@ -26,11 +26,17 @@ literal strings (``ruff = '0.16.2'``), or as inline tables
 (``tools = { node = "...", ruff = "..." }``): every spelling parses to the same
 2 mappings and is read the same way. Comments and blank lines are free.
 
+The ``lockfile`` setting is only the TOML boolean ``true``. ``lockfile = 1``
+and ``lockfile = 1.0`` parse as an integer and a float, not as a boolean, and
+mise itself rejects both, so this reader does too; Python's ``1 == True``
+equality must not let them through either entry point.
+
 A tool is pinned only as a plain string. A tool table or array
 (``ruff = { version = "0.16.2" }``, ``[[tools.ruff]]``, ``ruff = ["0.16.2"]``),
 another tool name, another top-level table or another setting is rejected, so
 an install hook, a second Ruff source or a project env cannot slip into the
-gates. A pin outside ``[tools]`` does not count as a pin.
+gates. A pin outside ``[tools]`` does not count as a pin. A ``lockfile`` value
+that is not the boolean ``true`` is rejected the same way.
 
 A pin is also an exact version: digits and dots, with an optional ``-`` or
 ``+`` suffix (``0.16.2``, ``24.22.2``, ``0.16.2-rc1``). A value with a leading
@@ -105,8 +111,17 @@ def tool_pins(text: str) -> dict[str, str]:
     if not isinstance(data, dict) or set(data) != {"settings", "tools"}:
         found = sorted(data) if isinstance(data, dict) else _describe(data)
         raise PinError(f"mise.toml must define only settings and tools, found {found}")
-    if data["settings"] != SETTINGS:
+    settings = data["settings"]
+    if not isinstance(settings, dict) or set(settings) != set(SETTINGS):
         raise PinError("mise.toml must enable the lockfile and nothing else in [settings]")
+    # tomllib maps TOML integers and floats to Python int and float, and
+    # ``1 == True``, so a dict comparison or a truthiness test would accept
+    # ``lockfile = 1`` and ``lockfile = 1.0`` where mise rejects them.
+    if settings["lockfile"] is not True:
+        raise PinError(
+            "mise.toml must enable the lockfile as the boolean true, found "
+            f"{_describe(settings['lockfile'])}"
+        )
     tools = data["tools"]
     if not isinstance(tools, dict):
         raise PinError(f"{PLAIN_TOOLS}, found tools as {_describe(tools)}")

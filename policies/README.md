@@ -30,7 +30,10 @@ tables, dotted keys (`tools.ruff = "0.16.2"`), quoted keys, literal strings
 (`ruff = '0.16.2'`) or inline tables (`tools = { node = "…", ruff = "…" }`). A
 tool table or array (`ruff = { version = "0.16.2" }`, `[[tools.ruff]]`), another
 tool name, another setting or a pin outside `[tools]` is rejected by both
-readers, and `make lint` then stops before it runs Ruff. The version floor
+readers, and `make lint` then stops before it runs Ruff. The `lockfile`
+setting must be the TOML boolean `true`: `lockfile = 1` and `lockfile = 1.0`
+parse as a number, not a boolean, and are rejected by both readers, as mise
+rejects them. The version floor
 diagnostic runs before `tomllib` is imported, so Python 3.10 and older gets
 that message rather than an `ImportError`.
 

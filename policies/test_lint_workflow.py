@@ -1160,6 +1160,20 @@ class LintWorkflowTests(unittest.TestCase):
             "the tools table holds ['node', 'python', 'ruff']",
         ),
         (
+            "settings-integer-lockfile",
+            '[settings]\nlockfile = 1\n\n[tools]\nnode = "24.22.2"\nruff = "0.16.2"\n',
+            "enable the lockfile",
+            [],
+            "FAIL: mise.toml must enable the lockfile",
+        ),
+        (
+            "settings-float-lockfile",
+            '[settings]\nlockfile = 1.0\n\n[tools]\nnode = "24.22.2"\nruff = "0.16.2"\n',
+            "enable the lockfile",
+            [],
+            "FAIL: mise.toml must enable the lockfile",
+        ),
+        (
             "pin-outside-tools",
             'settings.lockfile = true\nruff = "0.16.2"\ntools.node = "24.22.2"\n',
             "only settings and tools",
@@ -1202,6 +1216,21 @@ class LintWorkflowTests(unittest.TestCase):
                 self.assertIn(message, output)
                 self.assertEqual(invoked, calls)
                 self.assertNotIn("check --select E,F", output)
+
+    def test_reader_requires_boolean_lockfile(self) -> None:
+        """lockfile must be the TOML boolean true, never 1 or 1.0."""
+        tools = '[tools]\nnode = "24.22.2"\nruff = "0.16.2"\n'
+        for value, described in (("1", "int 1"), ("1.0", "float 1.0")):
+            with self.subTest(value=value):
+                with self.assertRaises(mise_pins.PinError) as caught:
+                    mise_pins.tool_pins(f"[settings]\nlockfile = {value}\n\n" + tools)
+                message = str(caught.exception)
+                self.assertIn("boolean true", message)
+                self.assertIn(described, message)
+        self.assertEqual(
+            mise_pins.tool_pins("[settings]\nlockfile = true\n\n" + tools),
+            {"node": "24.22.2", "ruff": "0.16.2"},
+        )
 
     def test_reader_rejects_inexact_versions(self) -> None:
         """A pin that is not an exact version is no pin at either entry point."""

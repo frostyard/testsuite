@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-12",
+  "scope": "Lint gate: the mise.toml lockfile setting read by make lint and the policy gate (#108, PR #110)",
+  "correction": "The blocking review on head 0902e72 found that policies/mise_pins.py compared [settings] with a dict equality, and Python's 1 == True (and 1.0 == True) let lockfile = 1 and lockfile = 1.0 pass as the lockfile setting, although mise 2026.12.6 rejects both. The reader now requires exactly the lockfile key with an actual boolean True and rejects any other value with the lockfile diagnostic, so both entry points fail closed on an integer or float lockfile.",
+  "evidence": "frostyard/testsuite PR #110, blocking review of head 0902e72acd6f84b60782932873670ef464dffcc7. Before the fix, mise_pins.tool_pins accepted [settings] lockfile = 1 and lockfile = 1.0 and make lint ran check --select E,F. test_reader_requires_boolean_lockfile and the settings-integer-lockfile and settings-float-lockfile rows of test_unsupported_pin_forms_are_rejected_at_both_entry_points fail when the boolean check is reverted to the dict comparison.",
+  "promoted_to": "policies/test_lint_workflow.py"
+}
