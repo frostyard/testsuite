@@ -32,6 +32,16 @@ another tool name, another top-level table or another setting is rejected, so
 an install hook, a second Ruff source or a project env cannot slip into the
 gates. A pin outside ``[tools]`` does not count as a pin.
 
+A pin is also an exact version: digits and dots, with an optional ``-`` or
+``+`` suffix (``0.16.2``, ``24.22.2``, ``0.16.2-rc1``). A value with a leading
+or trailing space, a tab, a line break, a floating alias such as ``latest`` or
+any shell or make syntax is rejected here, in this 1 reader, so it has no pin
+at either entry point. That check runs before the value is carried anywhere:
+GNU Make's ``$(shell)`` strips trailing line breaks from what it captures, and
+``make lint`` compares the pin as shell data rather than splicing it into
+shell source, so a lossy transport cannot turn a rejected pin into an accepted
+one.
+
 Both readers fail closed: a file this module rejects has no pin, and the Make
 target stops before it runs Ruff.
 
@@ -42,6 +52,7 @@ interpreter older than Python 3.11 gets that message rather than an
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 from typing import Sequence
@@ -51,6 +62,10 @@ FLOOR_DIAGNOSTIC = "mise.toml parsing needs Python 3.11+ on the runner and local
 SETTINGS = {"lockfile": True}
 TOOLS = ("node", "ruff")
 PLAIN_TOOLS = "mise.toml must pin only plain node and ruff strings"
+EXACT_VERSION = re.compile(r"^[0-9]+(?:\.[0-9]+)*(?:-[0-9A-Za-z.]+)?(?:\+[0-9A-Za-z.]+)?$")
+INEXACT_TOOL = (
+    "mise.toml must pin an exact version (digits and dots, optionally a - or + suffix)"
+)
 USAGE = "Usage: python3 policies/mise_pins.py MISE_TOML"
 
 
@@ -98,8 +113,11 @@ def tool_pins(text: str) -> dict[str, str]:
     if set(tools) != set(TOOLS):
         raise PinError(f"{PLAIN_TOOLS}, the tools table holds {sorted(tools)}")
     for name in TOOLS:
-        if not isinstance(tools[name], str) or not tools[name]:
-            raise PinError(f"{PLAIN_TOOLS}, found {name} as {_describe(tools[name])}")
+        value = tools[name]
+        if not isinstance(value, str) or not value:
+            raise PinError(f"{PLAIN_TOOLS}, found {name} as {_describe(value)}")
+        if EXACT_VERSION.fullmatch(value) is None:
+            raise PinError(f"{INEXACT_TOOL}, found {name} as {value!r}")
     return {name: tools[name] for name in TOOLS}
 
 

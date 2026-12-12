@@ -1173,6 +1173,20 @@ class LintWorkflowTests(unittest.TestCase):
             ["--version", "--version"],
             "requires Ruff 0.0.0",
         ),
+        (
+            "ruff-trailing-lf",
+            '[settings]\nlockfile = true\n\n[tools]\nnode = "24.22.2"\nruff = "0.16.2\\n"\n',
+            "must pin an exact version",
+            [],
+            "must pin an exact version",
+        ),
+        (
+            "node-trailing-lf",
+            '[settings]\nlockfile = true\n\n[tools]\nnode = "24.22.2\\n"\nruff = "0.16.2"\n',
+            "must pin an exact version",
+            [],
+            "must pin an exact version",
+        ),
     )
 
     def test_unsupported_pin_forms_are_rejected_at_both_entry_points(self) -> None:
@@ -1188,6 +1202,41 @@ class LintWorkflowTests(unittest.TestCase):
                 self.assertIn(message, output)
                 self.assertEqual(invoked, calls)
                 self.assertNotIn("check --select E,F", output)
+
+    def test_reader_rejects_inexact_versions(self) -> None:
+        """A pin that is not an exact version is no pin at either entry point."""
+        cases = (
+            ('ruff = "0.16.2\\n"', "trailing line break"),
+            ('ruff = " 0.16.2"', "leading space"),
+            ('ruff = "0.16.2 "', "trailing space"),
+            ('ruff = "0.16.2\\t"', "tab"),
+            ('ruff = "latest"', "floating alias"),
+            ('ruff = "0.16.2\\"; : \\""', "shell syntax"),
+            ('ruff = "$(touch pwned)"', "make function"),
+        )
+        for line, description in cases:
+            with self.subTest(case=description):
+                text = f'[settings]\nlockfile = true\n\n[tools]\nnode = "24.22.2"\n{line}\n'
+                with self.assertRaisesRegex(mise_pins.PinError, "exact version"):
+                    mise_pins.tool_pins(text)
+        for value in ("0.16.2", "24.22.2", "0.16.2-rc1", "0.16.2+build.1"):
+            with self.subTest(accepted=value):
+                text = '[settings]\nlockfile = true\n\n[tools]\nnode = "24.22.2"\n'
+                pins = mise_pins.tool_pins(text + f'ruff = "{value}"\n')
+                self.assertEqual(pins["ruff"], value)
+
+    def test_pin_text_is_never_shell_source(self) -> None:
+        """Decoded TOML text cannot reach the shell as source in make lint."""
+        payload = 'ruff = "0.16.2\\"; echo pwned >> \\"$RUFF_MARKER\\"; : \\""\n'
+        mise_toml = '[settings]\nlockfile = true\n\n[tools]\nnode = "24.22.2"\n' + payload
+        files = self.files()
+        files[MISE_TOML] = mise_toml
+        self.reject(files, "must pin an exact version")
+        completed, calls = self.run_make_lint("exact", mise_toml=mise_toml)
+        output = completed.stdout + completed.stderr
+        self.assertNotEqual(completed.returncode, 0, output)
+        self.assertIn("must pin an exact version", output)
+        self.assertEqual(calls, [], "make lint must stop before it runs Ruff")
 
     def test_floor_diagnostic_runs_before_tomllib(self) -> None:
         """An unsupported interpreter gets the floor message, not an ImportError."""

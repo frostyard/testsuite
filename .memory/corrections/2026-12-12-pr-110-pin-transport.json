@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-12",
+  "scope": "Lint gate: the Make lint pin lookup and the mise.toml pin transport (#108, PR #110)",
+  "correction": "The blocking review on head 22e3ab0 found that make lint carried the decoded Ruff pin through GNU Make. $(shell) strips trailing line breaks, so a mise.toml pin the policy rejects as '0.16.2\\n' matched Ruff 0.16.2 and the lint check ran, and the decoded value was substituted into shell source. The shared reader policies/mise_pins.py now rejects any pin that is not an exact version (digits and dots, with an optional - or + suffix) before the value is carried anywhere, and the lint target reads the pin into a shell variable and compares that data; no recipe expands the make variable.",
+  "evidence": "frostyard/testsuite PR #110, blocking review of head 22e3ab0db38e85c1f7609bbe293695f64f39556d. Before the fix, make lint on ruff = \"0.16.2\\n\" exited 0 and ran check --select E,F while the policy rejected the same file, and a pin of 0.16.2\"; echo pwned >> \"$RUFF_MARKER\"; : \" executed inside make lint. test_reader_rejects_inexact_versions, test_pin_text_is_never_shell_source, and the ruff-trailing-lf and node-trailing-lf rows of test_unsupported_pin_forms_are_rejected_at_both_entry_points fail when only the reader check or only the Makefile transport is reverted.",
+  "promoted_to": "policies/test_lint_workflow.py"
+}

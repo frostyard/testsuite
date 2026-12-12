@@ -33,3 +33,12 @@ tool name, another setting or a pin outside `[tools]` is rejected by both
 readers, and `make lint` then stops before it runs Ruff. The version floor
 diagnostic runs before `tomllib` is imported, so Python 3.10 and older gets
 that message rather than an `ImportError`.
+
+A pin must also be an exact version (digits and dots, optionally a `-` or `+`
+suffix). A value with surrounding whitespace or a line break, a floating alias
+such as `latest`, or any shell or make syntax has no pin at either entry
+point, and the shared reader rejects it before the value is carried anywhere.
+The lint target reads the pin into a shell variable and compares that data;
+no recipe expands the decoded value, so file text never becomes shell source
+and a trailing line break cannot be stripped into an accepted version by
+GNU Make's `$(shell)`.
