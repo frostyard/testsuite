@@ -14,3 +14,22 @@ The evaluator uses only the Python standard library. It returns zero when the
 repository complies, one for policy violations, and two for an invalid policy
 document. Pull-request CI and nightly compliance both run the evaluator and its
 unit tests.
+
+## mise tool pins
+
+`make lint` and the lint policy gate read the Node and Ruff pins from
+[`mise.toml`](../mise.toml) with one shared TOML interpretation,
+[`mise_pins.py`](mise_pins.py). The Makefile runs it for the Ruff pin
+(`python3 policies/mise_pins.py mise.toml`) and `test_lint_workflow.py` calls
+it for the same tool table, so a spelling cannot pass the policy and then
+leave the lint target without a pin.
+
+The accepted spelling is any TOML spelling of exactly the `lockfile` setting
+and the plain `node` and `ruff` strings: the `[settings]` and `[tools]`
+tables, dotted keys (`tools.ruff = "0.16.2"`), quoted keys, literal strings
+(`ruff = '0.16.2'`) or inline tables (`tools = { node = "…", ruff = "…" }`). A
+tool table or array (`ruff = { version = "0.16.2" }`, `[[tools.ruff]]`), another
+tool name, another setting or a pin outside `[tools]` is rejected by both
+readers, and `make lint` then stops before it runs Ruff. The version floor
+diagnostic runs before `tomllib` is imported, so Python 3.10 and older gets
+that message rather than an `ImportError`.
