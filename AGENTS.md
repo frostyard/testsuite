@@ -40,6 +40,31 @@ This file is the canonical instruction file. `CLAUDE.md`, `GEMINI.md`,
   which the caller runs, also removes `ready-for-human` when the head commit
   moves (core ADR-0077).
 
+## Releases and dependencies
+
+- Tag format: none. The repository has no tags and no GitHub releases.
+- How a release starts: there is no release and no deploy workflow. A merge
+  to `main` is how a change reaches lab, on the next run that applies:
+  frostyard/lab clones this repository's default branch, `main`, and the
+  `testsuite-branch` parameter overrides it when a run validates another
+  branch.
+- Who tags: nobody; there is no version to tag. Agents never tag, push tags
+  or release.
+- Version rule: none.
+- Internal dependencies:
+  - frostyard/core's pr-triage workflow, pinned to a commit in
+    `.github/workflows/risk-paths.yml`;
+  - core's `scripts/lib/risk-paths.mjs` and
+    `scripts/check-corrections.mjs`, copied and sha256-pinned in
+    `scripts/check-template.mjs`.
+- Who uses this repository: frostyard/lab's Argo templates
+  (`snosi-qa-pipeline.yaml`, `run-container-tests.yaml`,
+  `image-poller.yaml`), which run these suites from `main` when the poller
+  sees a changed digest on a configured tag (`latest` or `forky`) and
+  `run-qa` is true. snosi moves the `forky` tag only through its forky
+  promote dispatch (snosi ADR-0040) and publishes other Forky builds
+  separately, so a published digest alone does not queue a run.
+
 ## Docs
 
 - Docs live in `docs/`, in its 4 categories (ADR-0025): `adr/`, `design/`,
