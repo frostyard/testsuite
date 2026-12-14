@@ -1,0 +1,7 @@
+{
+  "date": "2026-12-14",
+  "scope": "AGENTS.md Releases and dependencies",
+  "correction": "The section merged in #111 overstated how a merge reaches lab and what queues a run: lab clones the default branch main on the next applicable run, with testsuite-branch as an override, and the poller queues a run only for a changed digest on a configured latest or forky tag with run-qa true. snosi moves forky only through its promote dispatch, so a published digest alone queues nothing. The section now states each of those conditions with the file that decides it and carries a rule to write facts that way.",
+  "evidence": "frostyard/testsuite PR #112 (follow-up to #111), cross-review of head 5c49f91: argo/workflow-templates/run-container-tests.yaml defaults testsuite-branch to main, and image-poller.yaml gates run-pipeline on changed == true && run-qa == true.",
+  "promoted_to": "AGENTS.md"
+}

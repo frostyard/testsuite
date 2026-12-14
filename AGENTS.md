@@ -64,6 +64,9 @@ This file is the canonical instruction file. `CLAUDE.md`, `GEMINI.md`,
   `run-qa` is true. snosi moves the `forky` tag only through its forky
   promote dispatch (snosi ADR-0040) and publishes other Forky builds
   separately, so a published digest alone does not queue a run.
+- Write each fact here from the workflow, script or config that decides
+  it, and use `only` or `nothing` only after checking every path that
+  reaches the outcome.
 
 ## Docs
 
