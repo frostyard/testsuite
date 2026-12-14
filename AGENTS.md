@@ -21,7 +21,7 @@ This file is the canonical instruction file. `CLAUDE.md`, `GEMINI.md`,
   (`make ci BASE=origin/main`): no record removed or renamed, only an empty
   `promoted_to` filled, and the old corrections file does not come back.
 - CI (`ci.yml`) and the nightly both run the shared `make lint` target, the
-  single `ruff check --select E,F` invocation, with Ruff 0.16.2 from
+  single `ruff check --select E,F` invocation, with Ruff 0.17.7 from
   `mise.toml`/`mise.lock`. `policies/test_lint_workflow.py` keeps both on that
   one target so a pull request cannot fall behind the nightly. Run
   `make lint` before you push; it fails closed when the `ruff` on PATH is not

@@ -18,11 +18,11 @@ The accepted file is any TOML spelling of exactly these 2 tables, as
 
     [tools]
     node = "24.22.2"
-    ruff = "0.16.2"
+    ruff = "0.17.7"
 
 The same tables are accepted when they are written with dotted keys
-(``tools.ruff = "0.16.2"``), with quoted keys (``"ruff" = "0.16.2"``), with
-literal strings (``ruff = '0.16.2'``), or as inline tables
+(``tools.ruff = "0.17.7"``), with quoted keys (``"ruff" = "0.17.7"``), with
+literal strings (``ruff = '0.17.7'``), or as inline tables
 (``tools = { node = "...", ruff = "..." }``): every spelling parses to the same
 2 mappings and is read the same way. Comments and blank lines are free.
 
@@ -32,14 +32,14 @@ mise itself rejects both, so this reader does too; Python's ``1 == True``
 equality must not let them through either entry point.
 
 A tool is pinned only as a plain string. A tool table or array
-(``ruff = { version = "0.16.2" }``, ``[[tools.ruff]]``, ``ruff = ["0.16.2"]``),
+(``ruff = { version = "0.17.7" }``, ``[[tools.ruff]]``, ``ruff = ["0.17.7"]``),
 another tool name, another top-level table or another setting is rejected, so
 an install hook, a second Ruff source or a project env cannot slip into the
 gates. A pin outside ``[tools]`` does not count as a pin. A ``lockfile`` value
 that is not the boolean ``true`` is rejected the same way.
 
 A pin is also an exact version: digits and dots, with an optional ``-`` or
-``+`` suffix (``0.16.2``, ``24.22.2``, ``0.16.2-rc1``). A value with a leading
+``+`` suffix (``0.17.7``, ``24.22.2``, ``0.17.7-rc1``). A value with a leading
 or trailing space, a tab, a line break, a floating alias such as ``latest`` or
 any shell or make syntax is rejected here, in this 1 reader, so it has no pin
 at either entry point. That check runs before the value is carried anywhere:
