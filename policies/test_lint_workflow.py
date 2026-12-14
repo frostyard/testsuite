@@ -36,7 +36,7 @@ PIN_READER = "policies/mise_pins.py"
 FILES = (MAKEFILE, CI, NIGHTLY, MISE_TOML, MISE_LOCK)
 SHARED_TARGET = "lint"
 RUFF_COMMAND = "ruff check --select E,F"
-RUFF_VERSION = "0.16.2"
+RUFF_VERSION = "0.17.7"
 NODE_VERSION = "24.22.2"
 RUFF_BACKEND = "aqua:astral-sh/ruff"
 REQUIRED_JOB = "Repository gate"
@@ -62,24 +62,24 @@ BASE_ENV = re.compile(
 )
 BLOCKS = ("|", ">", "|-", ">-", "|+", ">+")
 # name: (release file, sha256, GitHub API asset id). Digests were checked with
-# sha256sum against the 7 files downloaded from the Ruff 0.16.2 release.
-RUFF_RELEASE = "https://github.com/astral-sh/ruff/releases/download/0.16.2"
+# sha256sum against the 7 files downloaded from the Ruff 0.17.7 release.
+RUFF_RELEASE = "https://github.com/astral-sh/ruff/releases/download/0.17.7"
 RUFF_API = "https://api.github.com/repos/astral-sh/ruff/releases/assets/"
 _ARTIFACTS = """
 linux-x64 ruff-x86_64-unknown-linux-gnu.tar.gz
-3d2c355e641ceb5b608a158c603768fcc908c5009c56c6e78da7487da033b92a 505191728
+1dedddb9cf7cf14b1e15192a5b8fc916a0fcab9517ada3a1a861f9cbcdd3a3cf 861230388
 linux-arm64 ruff-aarch64-unknown-linux-gnu.tar.gz
-b2a2a2573455cc33af98f8a8fb49294c02d4e2e4a7f9e81844411f0a57f30318 505191620
+e89128ab7eee13d3d641b40098146ad7d4171f70bbb11a358838dc019a9dede3 861229926
 linux-x64-musl ruff-x86_64-unknown-linux-musl.tar.gz
-df690c6a80a7c41b6f1154dd0b5dfc152a209cafa06ffd3d4ff30f9751f4965c 505191732
+f1be1196d663ca7cb4809fdb9fa1739987e6b4bde5a34b3b699d489199cdc212 861230413
 linux-arm64-musl ruff-aarch64-unknown-linux-musl.tar.gz
-7cc696f9d89cfeef02167301feedfc3017061fe45df3688b4f3589cde90a1139 505191631
+884bfa9e9b31a667ae92354a9ed8726db026202dd7e4acc8796c705c288793e9 861229948
 macos-x64 ruff-x86_64-apple-darwin.tar.gz
-6648fa7a7c95b087c5b9d269d8b9a567fae091bdef3993f77cc7531a01bd7266 505191712
+bc02f80afc48d0ff3d07c1eab066901f5119283eda815a315ac0c6cfbfb604a3 861230254
 macos-arm64 ruff-aarch64-apple-darwin.tar.gz
-fbf6cbc23d254b0bc03a6fb2b1b04efb917fe5ce068d027e735ce7ed65b9bed6 505191610
+85eeaf4bebec0a151e030f923096612a2a4eb6b55c676a8842f407ad2fac5ccf 861229879
 windows-x64 ruff-x86_64-pc-windows-msvc.zip
-84d2c6761bef8a299156bd24559aa1499024041b378dcb5e70ee85f7df12b1af 505191722
+e19951c2aaa3df1a94259d2f56e02e3e7eeffa4d275c094b559d1adf9dd0d7a1 861230293
 """.split()
 RUFF_ARTIFACTS = {
     _ARTIFACTS[i]: (_ARTIFACTS[i + 1], _ARTIFACTS[i + 2], _ARTIFACTS[i + 3])
@@ -1060,8 +1060,8 @@ class LintWorkflowTests(unittest.TestCase):
         self.reject(files, "only settings and tools")
         files = self.files()
         files[MISE_TOML] = files[MISE_TOML].replace(
-            'ruff = "0.16.2"',
-            'ruff = { version = "0.16.2", postinstall = "echo no" }',
+            'ruff = "0.17.7"',
+            'ruff = { version = "0.17.7", postinstall = "echo no" }',
             1,
         )
         self.reject(files, "plain node")
@@ -1081,7 +1081,7 @@ class LintWorkflowTests(unittest.TestCase):
         files[MISE_TOML] = (
             "settings.lockfile = true\n"
             "tools.node = \"24.22.2\"\n"
-            "tools.ruff = \"0.16.2\"\n"
+            "tools.ruff = \"0.17.7\"\n"
         )
         evaluate(files)
 
@@ -1090,7 +1090,7 @@ class LintWorkflowTests(unittest.TestCase):
         "dotted-keys": (
             "settings.lockfile = true\n"
             'tools.node = "24.22.2"\n'
-            'tools.ruff = "0.16.2"\n'
+            'tools.ruff = "0.17.7"\n'
         ),
         "quoted-keys": (
             "[settings]\n"
@@ -1098,11 +1098,11 @@ class LintWorkflowTests(unittest.TestCase):
             "\n"
             "[tools]\n"
             "'node' = '24.22.2'\n"
-            '"ruff" = "0.16.2"\n'
+            '"ruff" = "0.17.7"\n'
         ),
         "inline-tables": (
             "settings = { lockfile = true }\n"
-            'tools = { node = "24.22.2", ruff = "0.16.2" }\n'
+            'tools = { node = "24.22.2", ruff = "0.17.7" }\n'
         ),
     }
 
@@ -1122,7 +1122,7 @@ class LintWorkflowTests(unittest.TestCase):
         (
             "ruff-tool-table",
             '[settings]\nlockfile = true\n\n[tools]\nnode = "24.22.2"\n'
-            'ruff = { version = "0.16.2" }\n',
+            'ruff = { version = "0.17.7" }\n',
             "plain node",
             [],
             "FAIL: mise.toml must pin only plain node and ruff strings",
@@ -1130,7 +1130,7 @@ class LintWorkflowTests(unittest.TestCase):
         (
             "node-tool-table",
             '[settings]\nlockfile = true\n\n[tools]\nnode = { version = "24.22.2" }\n'
-            'ruff = "0.16.2"\n',
+            'ruff = "0.17.7"\n',
             "plain node",
             [],
             "found node as a table",
@@ -1138,7 +1138,7 @@ class LintWorkflowTests(unittest.TestCase):
         (
             "ruff-array-of-tables",
             '[settings]\nlockfile = true\n\n[tools]\nnode = "24.22.2"\n\n'
-            '[[tools.ruff]]\nversion = "0.16.2"\n',
+            '[[tools.ruff]]\nversion = "0.17.7"\n',
             "plain node",
             [],
             "found ruff as an array",
@@ -1146,7 +1146,7 @@ class LintWorkflowTests(unittest.TestCase):
         (
             "ruff-array",
             '[settings]\nlockfile = true\n\n[tools]\nnode = "24.22.2"\n'
-            'ruff = ["0.16.2"]\n',
+            'ruff = ["0.17.7"]\n',
             "plain node",
             [],
             "found ruff as an array",
@@ -1154,28 +1154,28 @@ class LintWorkflowTests(unittest.TestCase):
         (
             "extra-tool",
             '[settings]\nlockfile = true\n\n[tools]\nnode = "24.22.2"\n'
-            'ruff = "0.16.2"\npython = "3.12"\n',
+            'ruff = "0.17.7"\npython = "3.12"\n',
             "the tools table holds",
             [],
             "the tools table holds ['node', 'python', 'ruff']",
         ),
         (
             "settings-integer-lockfile",
-            '[settings]\nlockfile = 1\n\n[tools]\nnode = "24.22.2"\nruff = "0.16.2"\n',
+            '[settings]\nlockfile = 1\n\n[tools]\nnode = "24.22.2"\nruff = "0.17.7"\n',
             "enable the lockfile",
             [],
             "FAIL: mise.toml must enable the lockfile",
         ),
         (
             "settings-float-lockfile",
-            '[settings]\nlockfile = 1.0\n\n[tools]\nnode = "24.22.2"\nruff = "0.16.2"\n',
+            '[settings]\nlockfile = 1.0\n\n[tools]\nnode = "24.22.2"\nruff = "0.17.7"\n',
             "enable the lockfile",
             [],
             "FAIL: mise.toml must enable the lockfile",
         ),
         (
             "pin-outside-tools",
-            'settings.lockfile = true\nruff = "0.16.2"\ntools.node = "24.22.2"\n',
+            'settings.lockfile = true\nruff = "0.17.7"\ntools.node = "24.22.2"\n',
             "only settings and tools",
             [],
             "FAIL: mise.toml must define only settings and tools",
@@ -1183,20 +1183,20 @@ class LintWorkflowTests(unittest.TestCase):
         (
             "wrong-version",
             '[settings]\nlockfile = true\n\n[tools]\nnode = "24.22.2"\nruff = "0.0.0"\n',
-            "plain node 24.22.2 and ruff 0.16.2",
+            "plain node 24.22.2 and ruff 0.17.7",
             ["--version", "--version"],
             "requires Ruff 0.0.0",
         ),
         (
             "ruff-trailing-lf",
-            '[settings]\nlockfile = true\n\n[tools]\nnode = "24.22.2"\nruff = "0.16.2\\n"\n',
+            '[settings]\nlockfile = true\n\n[tools]\nnode = "24.22.2"\nruff = "0.17.7\\n"\n',
             "must pin an exact version",
             [],
             "must pin an exact version",
         ),
         (
             "node-trailing-lf",
-            '[settings]\nlockfile = true\n\n[tools]\nnode = "24.22.2\\n"\nruff = "0.16.2"\n',
+            '[settings]\nlockfile = true\n\n[tools]\nnode = "24.22.2\\n"\nruff = "0.17.7"\n',
             "must pin an exact version",
             [],
             "must pin an exact version",
@@ -1219,7 +1219,7 @@ class LintWorkflowTests(unittest.TestCase):
 
     def test_reader_requires_boolean_lockfile(self) -> None:
         """lockfile must be the TOML boolean true, never 1 or 1.0."""
-        tools = '[tools]\nnode = "24.22.2"\nruff = "0.16.2"\n'
+        tools = '[tools]\nnode = "24.22.2"\nruff = "0.17.7"\n'
         for value, described in (("1", "int 1"), ("1.0", "float 1.0")):
             with self.subTest(value=value):
                 with self.assertRaises(mise_pins.PinError) as caught:
@@ -1229,18 +1229,18 @@ class LintWorkflowTests(unittest.TestCase):
                 self.assertIn(described, message)
         self.assertEqual(
             mise_pins.tool_pins("[settings]\nlockfile = true\n\n" + tools),
-            {"node": "24.22.2", "ruff": "0.16.2"},
+            {"node": "24.22.2", "ruff": "0.17.7"},
         )
 
     def test_reader_rejects_inexact_versions(self) -> None:
         """A pin that is not an exact version is no pin at either entry point."""
         cases = (
-            ('ruff = "0.16.2\\n"', "trailing line break"),
-            ('ruff = " 0.16.2"', "leading space"),
-            ('ruff = "0.16.2 "', "trailing space"),
-            ('ruff = "0.16.2\\t"', "tab"),
+            ('ruff = "0.17.7\\n"', "trailing line break"),
+            ('ruff = " 0.17.7"', "leading space"),
+            ('ruff = "0.17.7 "', "trailing space"),
+            ('ruff = "0.17.7\\t"', "tab"),
             ('ruff = "latest"', "floating alias"),
-            ('ruff = "0.16.2\\"; : \\""', "shell syntax"),
+            ('ruff = "0.17.7\\"; : \\""', "shell syntax"),
             ('ruff = "$(touch pwned)"', "make function"),
         )
         for line, description in cases:
@@ -1248,7 +1248,7 @@ class LintWorkflowTests(unittest.TestCase):
                 text = f'[settings]\nlockfile = true\n\n[tools]\nnode = "24.22.2"\n{line}\n'
                 with self.assertRaisesRegex(mise_pins.PinError, "exact version"):
                     mise_pins.tool_pins(text)
-        for value in ("0.16.2", "24.22.2", "0.16.2-rc1", "0.16.2+build.1"):
+        for value in ("0.17.7", "24.22.2", "0.17.7-rc1", "0.17.7+build.1"):
             with self.subTest(accepted=value):
                 text = '[settings]\nlockfile = true\n\n[tools]\nnode = "24.22.2"\n'
                 pins = mise_pins.tool_pins(text + f'ruff = "{value}"\n')
@@ -1256,7 +1256,7 @@ class LintWorkflowTests(unittest.TestCase):
 
     def test_pin_text_is_never_shell_source(self) -> None:
         """Decoded TOML text cannot reach the shell as source in make lint."""
-        payload = 'ruff = "0.16.2\\"; echo pwned >> \\"$RUFF_MARKER\\"; : \\""\n'
+        payload = 'ruff = "0.17.7\\"; echo pwned >> \\"$RUFF_MARKER\\"; : \\""\n'
         mise_toml = '[settings]\nlockfile = true\n\n[tools]\nnode = "24.22.2"\n' + payload
         files = self.files()
         files[MISE_TOML] = mise_toml
@@ -1277,7 +1277,7 @@ class LintWorkflowTests(unittest.TestCase):
 
     def test_ruff_pin_is_bound_per_platform(self) -> None:
         replacements = (
-            ("3d2c355e641ceb5b608a158c603768fcc908c5009c56c6e78da7487da033b92a", "f" * 64, "checksum for linux-x64"),  # noqa: E501
+            ("1dedddb9cf7cf14b1e15192a5b8fc916a0fcab9517ada3a1a861f9cbcdd3a3cf", "f" * 64, "checksum for linux-x64"),  # noqa: E501
             ("https://github.com/astral-sh/ruff", "https://example.com/ruff", "official URL"),
             (RUFF_BACKEND, "aqua:example/ruff", "backend"),
             ("lockfile = true", "lockfile = false", "enable the lockfile"),
@@ -1288,8 +1288,8 @@ class LintWorkflowTests(unittest.TestCase):
                 path = MISE_TOML if "lockfile" in old else MISE_LOCK
                 files[path] = files[path].replace(old, new)
                 self.reject(files, pattern)
-        linux = "3d2c355e641ceb5b608a158c603768fcc908c5009c56c6e78da7487da033b92a"
-        macos = "fbf6cbc23d254b0bc03a6fb2b1b04efb917fe5ce068d027e735ce7ed65b9bed6"
+        linux = "1dedddb9cf7cf14b1e15192a5b8fc916a0fcab9517ada3a1a861f9cbcdd3a3cf"
+        macos = "85eeaf4bebec0a151e030f923096612a2a4eb6b55c676a8842f407ad2fac5ccf"
         files = self.files()
         files[MISE_LOCK] = files[MISE_LOCK].replace(linux, "SWAP").replace(macos, linux).replace(
             "SWAP", macos
@@ -1301,7 +1301,7 @@ class LintWorkflowTests(unittest.TestCase):
         )
         self.reject(files, "linux-x64")
         files = self.files()
-        files[MISE_LOCK] += '\n[[tools.ruff]]\nversion = "0.16.2"\n'
+        files[MISE_LOCK] += '\n[[tools.ruff]]\nversion = "0.17.7"\n'
         self.reject(files, "exactly 1 ruff entry")
     def test_shared_and_make_guards(self) -> None:
         for path, old, new, pattern in (
@@ -1335,8 +1335,8 @@ class LintWorkflowTests(unittest.TestCase):
 printf '%s\n' "$*" >> "$RUFF_MARKER"
 case "$1:${RUFF_MODE}" in
   --version:old) echo "ruff 0.0.0" ;;
-  --version:stderr) echo "ruff 0.16.2" >&2 ;;
-  --version:*) echo "ruff 0.16.2" ;;
+  --version:stderr) echo "ruff 0.17.7" >&2 ;;
+  --version:*) echo "ruff 0.17.7" ;;
   check:fail) echo "E501 Line too long" >&2; exit 1 ;;
 esac
 exit 0
@@ -1369,7 +1369,7 @@ exit 0
             calls = marker.read_text(encoding="utf-8").splitlines() if marker.exists() else []
             return completed, calls
     def test_real_make_probes(self) -> None:
-        for mode, expected in (("old", "requires Ruff 0.16.2"), ("stderr", None)):
+        for mode, expected in (("old", "requires Ruff 0.17.7"), ("stderr", None)):
             completed, calls = self.run_make_lint(mode)
             self.assertNotEqual(completed.returncode, 0)
             if expected:

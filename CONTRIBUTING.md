@@ -59,7 +59,7 @@ eval "$(mise activate bash)"                          # bash; zsh and fish diffe
 mise install                                          # the pinned Node and Ruff
 sudo apt-get install python3-behave python3-pytest    # behave 1.2.6, pytest
 make verify                                           # the gate `make check` also runs
-make lint                                             # Ruff 0.16.2, the shared CI/nightly check
+make lint                                             # Ruff 0.17.7, the shared CI/nightly check
 make ci BASE=origin/main                              # verify, lint, corrections vs BASE
 ```
 

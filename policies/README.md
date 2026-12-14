@@ -26,9 +26,9 @@ leave the lint target without a pin.
 
 The accepted spelling is any TOML spelling of exactly the `lockfile` setting
 and the plain `node` and `ruff` strings: the `[settings]` and `[tools]`
-tables, dotted keys (`tools.ruff = "0.16.2"`), quoted keys, literal strings
-(`ruff = '0.16.2'`) or inline tables (`tools = { node = "…", ruff = "…" }`). A
-tool table or array (`ruff = { version = "0.16.2" }`, `[[tools.ruff]]`), another
+tables, dotted keys (`tools.ruff = "0.17.7"`), quoted keys, literal strings
+(`ruff = '0.17.7'`) or inline tables (`tools = { node = "…", ruff = "…" }`). A
+tool table or array (`ruff = { version = "0.17.7" }`, `[[tools.ruff]]`), another
 tool name, another setting or a pin outside `[tools]` is rejected by both
 readers, and `make lint` then stops before it runs Ruff. The `lockfile`
 setting must be the TOML boolean `true`: `lockfile = 1` and `lockfile = 1.0`
