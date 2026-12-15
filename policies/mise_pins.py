@@ -17,7 +17,7 @@ The accepted file is any TOML spelling of exactly these 2 tables, as
     lockfile = true
 
     [tools]
-    node = "24.22.2"
+    node = "24.24.0"
     ruff = "0.17.7"
 
 The same tables are accepted when they are written with dotted keys
@@ -39,7 +39,7 @@ gates. A pin outside ``[tools]`` does not count as a pin. A ``lockfile`` value
 that is not the boolean ``true`` is rejected the same way.
 
 A pin is also an exact version: digits and dots, with an optional ``-`` or
-``+`` suffix (``0.17.7``, ``24.22.2``, ``0.17.7-rc1``). A value with a leading
+``+`` suffix (``0.17.7``, ``24.24.0``, ``0.17.7-rc1``). A value with a leading
 or trailing space, a tab, a line break, a floating alias such as ``latest`` or
 any shell or make syntax is rejected here, in this 1 reader, so it has no pin
 at either entry point. That check runs before the value is carried anywhere:
