@@ -15,8 +15,9 @@ evidence:
   `@wip` tag merely to make a failure disappear.
 - Keep expected container failures empirical, narrowly scoped, and documented.
 - Do not claim that an in-container scenario validates the kernel, graphical
-  seat, disk layout, Secure Boot, TPM/LUKS, or A/B updates. Those claims require
-  the lab's VM lanes.
+  seat, disk layout, Secure Boot, TPM/LUKS, or bootc upgrade and rollback.
+  Those claims require evidence from a real boot; use the lab's VM results
+  only for what its lanes exercise.
 - Report commands actually run and their results. Inspection or model output is
   not test evidence.
 

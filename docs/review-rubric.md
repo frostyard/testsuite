@@ -11,7 +11,8 @@ applicable gate passes and all blocking findings are resolved.
 - The change tests behavior provided by the shipped image, not behavior created
   by installing an extra dependency.
 - Container-invisible claims about the kernel, graphical seat, disk layout,
-  Secure Boot, TPM/LUKS, or A/B updates are left to the lab VM lanes.
+  Secure Boot, TPM/LUKS, or bootc upgrade and rollback need evidence from a
+  real boot. Check what the lab's VM lanes cover before citing them.
 - The pull request selects the highest applicable
   [change risk tier](risk-tiers.md), and its review evidence meets that tier's
   requirements.

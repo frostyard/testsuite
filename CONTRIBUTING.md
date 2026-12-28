@@ -10,9 +10,10 @@ suites run, the layout, and the conventions this project follows.
 
 - Scenarios run **inside the image under test**, as a subprocess against the
   local root filesystem. There is no SSH, no serial console, and no remote
-  transport. Anything that needs the kernel, a graphical seat, or disk layout
-  (EROFS, dm-verity, Secure Boot, TPM/LUKS, A/B updates) belongs to the lab's
-  VM lane instead, not here.
+  transport. Do not use the container to make claims about the booted kernel,
+  a graphical seat, or the installed disk layout (for example, EROFS). The
+  lab's VM lanes exercise bootc installs, Secure Boot, TPM/LUKS, and bootc
+  upgrade and rollback.
 - Assert only on the shipped image. The harness installs `python3-behave` into
   the running container and nothing else — a scenario that needs another
   package installed to pass is testing something the image does not ship.
