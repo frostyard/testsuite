@@ -94,7 +94,9 @@ def test_os_release_returns_empty_mapping_when_file_is_missing(monkeypatch):
     ("variant", "expected"),
     [
         ("snow", True),
-        ("snowfield-ab", True),
+        ("snowfield", True),
+        ("snow-ab", False),
+        ("snowfield-ab", False),
         ("sundog", True),
         ("floe", False),
         ("unknown", False),
