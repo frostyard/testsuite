@@ -26,9 +26,12 @@ read exactly like the assertions a person would make on a running machine.
 
 - the kernel — a container runs the host's
 - a graphical seat — no seat0, no framebuffer, so GDM cannot start a session
-- disk layout — EROFS, dm-verity, Secure Boot, TPM/LUKS `/var`, A/B updates
+- the installed disk layout, including filesystem choices such as EROFS
+- the boot chain and installed deployments — Secure Boot, TPM/LUKS, and
+  bootc upgrade and rollback
 
-Those need a real boot and belong to the lab's VM lane.
+These claims require a real boot. See the [lab's VM lanes](https://github.com/frostyard/lab/blob/main/docs/design/vm-lanes.md) for
+what the installer and bootc lifecycle tests cover.
 
 ## Layout
 

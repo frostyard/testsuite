@@ -30,8 +30,6 @@ IMAGE = os.environ.get("SNOSI_IMAGE", "<unknown>")
 DESKTOPS = {
     "snow": "gnome",
     "snowfield": "gnome",
-    "snow-ab": "gnome",
-    "snowfield-ab": "gnome",
     "sundog": "kde",
 }
 GRAPHICAL_VARIANTS = frozenset(DESKTOPS)
