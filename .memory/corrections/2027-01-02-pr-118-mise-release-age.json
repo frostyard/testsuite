@@ -1,7 +1,7 @@
 {
   "date": "2027-01-02",
   "scope": "Release-age exception for the mise-action pins in the replacement for PR #118",
-  "correction": "The draft used the verified-binary fix from v5.4.0 to justify taking v5.8.0 early. The fix was already in v5.7.1, which reaches seven days on January 2 at 15:59:21 UTC, so both workflows pin v5.7.1 and the update must wait until that time.",
-  "evidence": "Blocking review of c113c665510dde368810f62567af0d705e8cf8a5; upstream release notes at https://github.com/jdx/mise-action/releases/tag/v5.4.0 and publication timestamps from the GitHub release API for v5.7.1 (2026-12-26T15:59:21Z) and v5.8.0 (2026-12-28T20:30:48Z). The v5.7.1 tag resolves to a5ec3d509d64a7ab52a24d42140b1d69468bb72d.",
+  "correction": "The draft used the verified-binary fix from v5.4.0 to justify taking v5.8.0 early. Both workflows instead pin v5.7.0: it includes the fix and reached seven days on December 30, 2026, at 23:46:29 UTC.",
+  "evidence": "Blocking review of c113c665510dde368810f62567af0d705e8cf8a5; upstream release notes at https://github.com/jdx/mise-action/releases/tag/v5.4.0 and publication timestamps from the GitHub release API for v5.7.0 (2026-12-23T23:46:29Z) and v5.8.0 (2026-12-28T20:30:48Z). The v5.7.0 tag resolves to c722c743dbd892aaee8cd40b27c07c71f159aa28.",
   "promoted_to": "AGENTS.md, Releases and dependencies (check whether a release at least seven days old already includes the cited fix)"
 }
