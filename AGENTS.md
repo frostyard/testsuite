@@ -51,6 +51,10 @@ This file is the canonical instruction file. `CLAUDE.md`, `GEMINI.md`,
 - Who tags: nobody; there is no version to tag. Agents never tag, push tags
   or release.
 - Version rule: none.
+- For dependency updates, verify the upstream publication time and release
+  notes before claiming a security exception to the seven-day wait. Do not
+  cite a fix to take a younger release if a release at least seven days old
+  already includes that fix.
 - Internal dependencies:
   - frostyard/core's pr-triage workflow, pinned to a commit in
     `.github/workflows/risk-paths.yml`;
