@@ -697,6 +697,13 @@ class LintWorkflowTests(unittest.TestCase):
     GOOD = 'make ci PYTHON=/usr/bin/python3 BASE="$BASE"'
     def files(self) -> dict[str, str]:
         return {name: read(name) for name in FILES}
+    def pinned_ci_mise_step(self, ci: str) -> Step:
+        matches = [
+            step for job in parse_workflow(ci) for step in job.steps
+            if MISE_USES.fullmatch(step.uses or "")
+        ]
+        self.assertEqual(len(matches), 1, "expected exactly one pinned mise step in CI")
+        return matches[0]
     def reject(self, files: dict[str, str], pattern: str) -> None:
         with self.assertRaisesRegex(AssertionError, pattern):
             evaluate(files)
@@ -810,11 +817,10 @@ class LintWorkflowTests(unittest.TestCase):
         )
         evaluate(files)
         files = self.files()
-        files[CI] = files[CI].replace(
-            "      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0",
-            '      - uses: "jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78" # v5.3.0',
-            1,
-        )
+        mise = self.pinned_ci_mise_step(files[CI])
+        uses = mise.uses
+        assert uses is not None
+        files[CI] = files[CI].replace(mise.text, mise.text.replace(uses, f'"{uses}"', 1), 1)
         evaluate(files)
         cases = (
             (CI, "name: CI", "? name\n: CI", "ambiguous"),
@@ -940,15 +946,8 @@ class LintWorkflowTests(unittest.TestCase):
             self.reject(files, "must not tolerate")
 
     def test_provisioning_in_the_wrong_job_is_rejected(self) -> None:
-        mise = (
-            "      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0\n"
-            "        with:\n"
-            "          install: true\n"
-            "          install_args: node ruff\n"
-            "          cache: true\n"
-        )
         files = self.files()
-        self.assertIn(mise, files[CI])
+        mise = self.pinned_ci_mise_step(files[CI]).text + "\n"
         files[CI] = files[CI].replace(mise, "", 1)
         files[CI] += "\n  prepare:\n    runs-on: ubuntu-latest\n    steps:\n" + mise
         self.reject(files, "must provision")
